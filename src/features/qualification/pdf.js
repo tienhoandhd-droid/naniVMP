@@ -42,6 +42,13 @@ function value(d,e,s){
   }
   return '';
 }
+// Only the auto-stamped entry person cells use a given name on the PDF.
+// Keep source identities, reviewer names and all other saved text intact.
+export function entryPrintText(source,text){
+  const entryName=source&&((['row','bm02'].includes(source.type)&&source.key==='executor')||(['row','control','meta'].includes(source.type)&&source.key==='executed_by'));
+  const raw=str(text);
+  return entryName?raw.trim().split(/\s+/).pop():raw;
+}
 function box(page,r){return{x:r[0],y:page.getHeight()-r[3],width:r[2]-r[0],height:r[3]-r[1]};}
 function wrap(text,font,size,width){
   const out=[];
@@ -82,6 +89,6 @@ export async function renderPdf(form,data,evaluation,assets){
   const pdf=await PDFDocument.load(assets.template,{updateMetadata:false});if(pdf.getPageCount()!==mapped.length)throw new Error('Số trang template không khớp print-layout');pdf.registerFontkit(fontkit);
   const needed=new Set();for(const p of mapped)for(const op of p.writes)if(op.kind==='text'&&value(data,evaluation,op.source))needed.add(op.fontKey);
   const fonts={};for(const key of needed){const bytes=assets.fonts?.[key];if(!(bytes instanceof Uint8Array))throw new TypeError(`Thiếu font exact: ${key}`);fonts[key]=await pdf.embedFont(bytes,{subset:true});}
-  const pages=pdf.getPages();mapped.forEach((mp,i)=>{for(const op of mp.writes){if(op.kind==='checkbox'){if(status(evaluation,op.source)!==op.checkedStatus)continue;const b=box(pages[i],op.rect);pages[i].drawLine({start:{x:b.x+.20*b.width,y:b.y+.58*b.height},end:{x:b.x+.45*b.width,y:b.y+.28*b.height},thickness:.8,color:rgb(0,0,0)});pages[i].drawLine({start:{x:b.x+.45*b.width,y:b.y+.28*b.height},end:{x:b.x+.82*b.width,y:b.y+.82*b.height},thickness:.8,color:rgb(0,0,0)});}else drawText(pages[i],op,value(data,evaluation,op.source),fonts[op.fontKey],resultMinScale(op.source));}});
+  const pages=pdf.getPages();mapped.forEach((mp,i)=>{for(const op of mp.writes){if(op.kind==='checkbox'){if(status(evaluation,op.source)!==op.checkedStatus)continue;const b=box(pages[i],op.rect);pages[i].drawLine({start:{x:b.x+.20*b.width,y:b.y+.58*b.height},end:{x:b.x+.45*b.width,y:b.y+.28*b.height},thickness:.8,color:rgb(0,0,0)});pages[i].drawLine({start:{x:b.x+.45*b.width,y:b.y+.28*b.height},end:{x:b.x+.82*b.width,y:b.y+.82*b.height},thickness:.8,color:rgb(0,0,0)});}else drawText(pages[i],op,entryPrintText(op.source,value(data,evaluation,op.source)),fonts[op.fontKey],resultMinScale(op.source));}});
   return pdf.save({useObjectStreams:false,addDefaultPage:false,updateFieldAppearances:false});
 }
