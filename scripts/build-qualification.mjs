@@ -18,6 +18,7 @@ export async function buildQualification(root, env) {
   }
   const out = resolve(root, 'public/tham-dinh-thuc-te');
   await mkdir(out, {recursive:true});
+  await build({entryPoints:[resolve(root,'src/features/qualification/point-remarks-entry.js')],bundle:true,minify:true,format:'iife',target:['es2022'],outfile:resolve(out,'point-remarks.js'),legalComments:'eof'});
   // One design source shared with VMP; do not maintain a second colour palette.
   await copyFile(resolve(root,'src/styles/lotus-tokens.css'),resolve(out,'vmp-tokens.css'));
   // vmp-tokens.css @import "./chart-palette.css": chép kèm để trang thẩm định không bị 404.
@@ -33,4 +34,9 @@ export async function buildQualification(root, env) {
     pdfVersion = createHash('sha256').update(await readFile(resolve(out,'cloud-pdf.js'))).digest('hex').slice(0, 12);
   }
   await build({entryPoints:[resolve(root,'src/features/qualification/bootstrap.js')],bundle:true,minify:true,format:'iife',target:['es2022'],outfile:resolve(out,'cloud.js'),legalComments:'eof',define:{__CPC1_PDF_VERSION__:JSON.stringify(pdfVersion)}});
+}
+
+// Only the changed entry scripts are compacted in dist; authoring sources stay readable.
+export async function compactQualificationEntry(root,outDir){
+  for(const name of ['gas.js','entry-history.js'])await build({entryPoints:[resolve(root,'public/tham-dinh-thuc-te',name)],outfile:resolve(outDir,'tham-dinh-thuc-te',name),minify:true,bundle:false,target:['es2022'],legalComments:'eof'});
 }

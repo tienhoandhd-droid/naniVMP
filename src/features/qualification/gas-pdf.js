@@ -1,5 +1,8 @@
 import {PDFDocument,rgb} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import {pointRemarksText} from './point-remarks.js';
+import {appendRemarkPages} from './pdf-remarks.js';
+export {pointRemark,withPointRemark,pointRemarksText,generalRemark} from './point-remarks.js';
 import {normalPrintFont,prepareParticleHeaders,drawParticleHeaders} from './pdf-typography.js';
 import {gasPrintPages} from './gas-pdf-footer.js';
 export {gasPrintPages} from './gas-pdf-footer.js';
@@ -12,7 +15,7 @@ function value(d,e,s){const {type:t,key:k,form:f,location:l}=s;
   if(t==='row'||t==='rowDate'){let v=row(d,f,l)[k];if(f==='bm04'&&k==='microbial'&&['KPH','KFH'].includes(str(v).trim().toUpperCase()))v='KFH';return t==='rowDate'?date(v,s.dateFormat):str(v);}
   if(t==='computed'){const v=erow(e,f,l)?.values||{};return str(v.print_result??v[k]);}
   if(t==='equipment'||t==='equipmentDate'){const v=d?.equipment?.[f]?.[k];return t==='equipmentDate'?date(v,s.dateFormat):str(v);}
-  if(t==='meta'||t==='metaDate'){const v=d?.meta?.[k];return t==='metaDate'?date(v,s.dateFormat):str(v);}
+  if(t==='meta'||t==='metaDate'){let v=d?.meta?.[k];const form=/^remarks_(bm0[1-5])$/.exec(k||'')?.[1],config=e?.source_context?.config?.forms?.find(x=>x.id===form);if(t==='meta'&&config?.kind==='measurement'){const ids=(config.locations||[]).map(x=>x.id);v=pointRemarksText(v,ids,e.run_scope?e.run_scope[form]||[]:ids);}return t==='metaDate'?date(v,s.dateFormat):str(v);}
   if(t==='summary'){const v=ef(e,f)?.summary?.[k];return Array.isArray(v)?v.join(', '):str(v);}
   if(t==='control'||t==='controlDate'){const v=d?.controls?.[k];return t==='controlDate'?date(v,s.dateFormat):str(v);}
   if(t==='trend'||t==='trendDate'){const v=d?.trend?.[k];return t==='trendDate'?date(v,s.dateFormat):str(v);}
@@ -34,5 +37,5 @@ export async function renderGasPdf(form,data,evaluation,assets){
   const headerCells=await prepareParticleHeaders(pdf,system,form,templateSha);
   const needed=new Set(headerCells.length?['times']:[]);for(const p of mapped)for(const op of p.writes)if(op.kind==='text'&&value(data,evaluation,op.source))needed.add(normalPrintFont(op.fontKey));const fonts={};for(const key of needed){const bytes=assets.fonts?.[key];if(!(bytes instanceof Uint8Array))throw new TypeError(`Thiếu font exact: ${key}`);fonts[key]=await pdf.embedFont(bytes,{subset:true});}
   drawParticleHeaders(pdf,headerCells,fonts.times);
-  const pages=pdf.getPages();mapped.forEach((mp,i)=>{for(const op of mp.writes){if(op.kind==='checkbox'){if(status(evaluation,op.source)!==op.checkedStatus)continue;const b=box(pages[i],op.rect);pages[i].drawLine({start:{x:b.x+.2*b.width,y:b.y+.58*b.height},end:{x:b.x+.45*b.width,y:b.y+.28*b.height},thickness:.8,color:rgb(0,0,0)});pages[i].drawLine({start:{x:b.x+.45*b.width,y:b.y+.28*b.height},end:{x:b.x+.82*b.width,y:b.y+.82*b.height},thickness:.8,color:rgb(0,0,0)});}else drawText(pages[i],op,entryPrintText(op.source,value(data,evaluation,op.source)),fonts[normalPrintFont(op.fontKey)],resultMinScale(op.source));}});return pdf.save({useObjectStreams:false,addDefaultPage:false,updateFieldAppearances:false});
+  const annexes=[],pages=pdf.getPages();mapped.forEach((mp,i)=>{for(const op of mp.writes){if(op.kind==='checkbox'){if(status(evaluation,op.source)!==op.checkedStatus)continue;const b=box(pages[i],op.rect);pages[i].drawLine({start:{x:b.x+.2*b.width,y:b.y+.58*b.height},end:{x:b.x+.45*b.width,y:b.y+.28*b.height},thickness:.8,color:rgb(0,0,0)});pages[i].drawLine({start:{x:b.x+.45*b.width,y:b.y+.28*b.height},end:{x:b.x+.82*b.width,y:b.y+.82*b.height},thickness:.8,color:rgb(0,0,0)});}else{let text=entryPrintText(op.source,value(data,evaluation,op.source));const font=fonts[normalPrintFont(op.fontKey)];if(text&&op.source?.type==='meta'&&op.source.key===`remarks_${form}`&&evaluation.source_context?.config?.forms?.some(f=>f.id===form&&f.kind==='measurement')){const b=box(pages[i],op.rect),pad=op.padding??2;if(!fitTextSize(text,font,op,{width:b.width-2*pad,height:b.height-2*pad},1,100)){annexes.push({text,form,font});text='Nhận xét theo điểm: xem phụ lục.';}}drawText(pages[i],op,text,font,resultMinScale(op.source));}}});appendRemarkPages(pdf,annexes,fonts.times,evaluation.report_context);return pdf.save({useObjectStreams:false,addDefaultPage:false,updateFieldAppearances:false});
 }

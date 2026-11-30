@@ -145,6 +145,8 @@ jobs:
             node tests/e2e/qualification-run-workspace.mjs &&
             node tests/e2e/qualification-summary.mjs &&
             node tests/e2e/qualification-entry-paste.mjs &&
+            node tests/e2e/qualification-point-remarks.mjs &&
+            CPC1_REMARKS_PUBLIC_ROOT="$PWD/dist" node tests/e2e/qualification-point-remarks.mjs &&
             node tests/e2e/qualification-trend-workspace.mjs &&
             node tests/e2e/qualification-tablet-entry.mjs &&
             node tests/e2e/qualification-audit-trail.mjs &&
