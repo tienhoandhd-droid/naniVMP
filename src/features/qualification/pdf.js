@@ -1,5 +1,7 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import {normalPrintFont} from './pdf-typography.js';
+export {normalPrintFont,stripHeaderText,prepareParticleHeaders} from './pdf-typography.js';
 
 const FORMS=new Set(['bm01','bm02','bm03','bm04','bm05']);
 const str=v=>v==null?'':String(v);
@@ -87,8 +89,8 @@ export async function renderPdf(form,data,evaluation,assets){
   if(layout.schema_version!==2)throw new Error('Không hỗ trợ phiên bản print-layout');const mapped=layout.forms?.[form]?.pages;if(!mapped)throw new Error(`Layout không có mẫu ${form}`);
   if(!data||!evaluation||(!Object.keys(data).length&&!Object.keys(evaluation).length))return assets.template.slice();
   const pdf=await PDFDocument.load(assets.template,{updateMetadata:false});if(pdf.getPageCount()!==mapped.length)throw new Error('Số trang template không khớp print-layout');pdf.registerFontkit(fontkit);
-  const needed=new Set();for(const p of mapped)for(const op of p.writes)if(op.kind==='text'&&value(data,evaluation,op.source))needed.add(op.fontKey);
+  const needed=new Set();for(const p of mapped)for(const op of p.writes)if(op.kind==='text'&&value(data,evaluation,op.source))needed.add(normalPrintFont(op.fontKey));
   const fonts={};for(const key of needed){const bytes=assets.fonts?.[key];if(!(bytes instanceof Uint8Array))throw new TypeError(`Thiếu font exact: ${key}`);fonts[key]=await pdf.embedFont(bytes,{subset:true});}
-  const pages=pdf.getPages();mapped.forEach((mp,i)=>{for(const op of mp.writes){if(op.kind==='checkbox'){if(status(evaluation,op.source)!==op.checkedStatus)continue;const b=box(pages[i],op.rect);pages[i].drawLine({start:{x:b.x+.20*b.width,y:b.y+.58*b.height},end:{x:b.x+.45*b.width,y:b.y+.28*b.height},thickness:.8,color:rgb(0,0,0)});pages[i].drawLine({start:{x:b.x+.45*b.width,y:b.y+.28*b.height},end:{x:b.x+.82*b.width,y:b.y+.82*b.height},thickness:.8,color:rgb(0,0,0)});}else drawText(pages[i],op,entryPrintText(op.source,value(data,evaluation,op.source)),fonts[op.fontKey],resultMinScale(op.source));}});
+  const pages=pdf.getPages();mapped.forEach((mp,i)=>{for(const op of mp.writes){if(op.kind==='checkbox'){if(status(evaluation,op.source)!==op.checkedStatus)continue;const b=box(pages[i],op.rect);pages[i].drawLine({start:{x:b.x+.20*b.width,y:b.y+.58*b.height},end:{x:b.x+.45*b.width,y:b.y+.28*b.height},thickness:.8,color:rgb(0,0,0)});pages[i].drawLine({start:{x:b.x+.45*b.width,y:b.y+.28*b.height},end:{x:b.x+.82*b.width,y:b.y+.82*b.height},thickness:.8,color:rgb(0,0,0)});}else drawText(pages[i],op,entryPrintText(op.source,value(data,evaluation,op.source)),fonts[normalPrintFont(op.fontKey)],resultMinScale(op.source));}});
   return pdf.save({useObjectStreams:false,addDefaultPage:false,updateFieldAppearances:false});
 }
