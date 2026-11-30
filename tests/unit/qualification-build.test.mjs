@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import {runInNewContext} from 'node:vm';
 import { join } from 'node:path';
 import { buildQualification } from '../../scripts/build-qualification.mjs';
 test('qualification build uses the VMP public project and rejects administrative credentials',async()=>{
@@ -9,6 +10,7 @@ test('qualification build uses the VMP public project and rejects administrative
  try {
   await mkdir(join(root,'src/features/qualification'),{recursive:true});
   await writeFile(join(root,'src/features/qualification/bootstrap.js'),'window.fixture=true;');
+  for(const name of ['point-remarks-entry.js','point-remarks.js'])await writeFile(join(root,'src/features/qualification',name),await readFile(new URL('../../src/features/qualification/'+name,import.meta.url)));
   await mkdir(join(root,'src/styles'),{recursive:true});
   const tokens=':root[data-visual="lotus-pearl"]{--lp-brand:#6B3B55}';
   await writeFile(join(root,'src/styles/lotus-tokens.css'),tokens);
@@ -17,6 +19,9 @@ test('qualification build uses the VMP public project and rejects administrative
   const env={VITE_SUPABASE_URL:'https://vmp-test.supabase.co',VITE_SUPABASE_ANON:'sb_publishable_fixture'};
   await buildQualification(root,env);
   assert.equal(await readFile(join(root,'public/tham-dinh-thuc-te/vmp-tokens.css'),'utf8'),tokens);
+  const window={};runInNewContext(await readFile(join(root,'public/tham-dinh-thuc-te/point-remarks.js'),'utf8'),{window});
+  assert.equal(window.CPC1PointRemarks.pointRemark('P1 - riêng điểm một',['P1','P2'],'P1'),'riêng điểm một');
+  assert.equal(window.CPC1PointRemarks.pointRemark('P1 - riêng điểm một',['P1','P2'],'P2'),'');
   // vmp-tokens.css @import "./chart-palette.css" — thiếu tệp này trang thẩm định bị 404.
   assert.equal(await readFile(join(root,'public/tham-dinh-thuc-te/chart-palette.css'),'utf8'),palette);
   const config=await readFile(join(root,'public/tham-dinh-thuc-te/runtime-config.js'),'utf8');
