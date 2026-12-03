@@ -44,7 +44,9 @@ export interface TodayActionModel {
 
 export interface ProgressDeepLink {
   validationCode: string;
-  source: "today";
+  source: "today" | "planning";
+  /** Planning may open unfinished VMP from a prior year. Always reload canonical data. */
+  year?: number;
   reasons: TodayReasonKind[];
   /** Compatibility for the old command-center adapter; new callers use reasons. */
   quickFilter?: TodayReasonKind | TodayRowKind;

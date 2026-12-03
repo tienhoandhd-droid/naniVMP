@@ -107,6 +107,7 @@ export const NAV_ITEMS = [
      App có bảy màn để đọc trên hai màn để làm, trong khi việc hằng ngày của
      QA là làm chứ không phải đọc. Màn này là cửa vào của việc đó. */
   { id: "today", label: "Việc hôm nay", icon: ClipboardList, group: "work" },
+  { id: "planning", label: "Kế hoạch VMP", icon: ClipboardList, group: "work" },
 
   // GIÁM SÁT — nhìn tình hình, không sửa gì
   { id: "overview", label: "Tổng quan VMP", icon: LayoutDashboard, group: "monitor" },
@@ -158,6 +159,7 @@ export const NAV_ITEMS = [
 
 export const NAV_SUBS = {
   today: "Việc trễ, tới hạn 7 ngày tới",
+  planning: "Kế hoạch tháng, tuần và việc tồn để hoàn thành VMP",
   overview: "Kế hoạch Thẩm định Gốc — CPC1 HN",
   timeline: "Đề cương → Thẩm định → Báo cáo → Đích VMP",
   alerts: "Tới hạn, quá hạn, tái thẩm định theo rủi ro",

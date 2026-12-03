@@ -156,8 +156,8 @@ test("danh sách màn phủ các route ngoài menu còn được hỗ trợ", ()
     assert.ok(SCREEN_IDS.includes(id), `SCREEN_IDS phải có ${id}`);
   }
   assert.equal(SCREEN_IDS.includes("people"), false);
-  assert.equal(SCREEN_IDS.length, 16);
-  assert.equal(new Set(SCREEN_IDS).size, 16);
+  assert.equal(SCREEN_IDS.length, 17);
+  assert.equal(new Set(SCREEN_IDS).size, 17);
 });
 
 test("grant people lịch sử từ server bị frontend bỏ qua", () => {

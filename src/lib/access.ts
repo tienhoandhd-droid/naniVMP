@@ -9,7 +9,7 @@ import type { BusinessRole } from "./businessRoles.ts";
  * Đây là lớp trình bày; RLS/RPC vẫn là biên chặn dữ liệu thực. */
 
 export const SCREEN_IDS = [
-  "today", "overview", "timeline", "alerts", "risk", "progress", "inventory", "source",
+  "today", "planning", "overview", "timeline", "alerts", "risk", "progress", "inventory", "source",
   "workload", "reports", "rules", "health", "audit", "accounts", "admin", "phanquyen",
 ] as const;
 

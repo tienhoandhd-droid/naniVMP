@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import puppeteer from 'puppeteer-core';
+import {CHROME,CHROME_GL_ARGS} from './chrome-path.mjs';
+import {caiGiaLap,nhetPhien} from './gia-lap-supabase.mjs';
+const root=process.env.VMP_E2E_URL||'http://127.0.0.1:4178/';
+const sb=readFileSync(new URL('../../.env.local',import.meta.url),'utf8').match(/^VITE_SUPABASE_URL=(.+)$/m)?.[1].trim().replace(/^['"]|['"]$/g,'');
+const browser=await puppeteer.launch({executablePath:CHROME,headless:true,args:['--no-sandbox',...CHROME_GL_ARGS]});
+const now=Date.UTC(2026,11,3,5);
+const activities=[
+ {id:'OLD/2025-PQ',code:'OLD/2025-PQ',obj:'OLD',name:'Việc trôi năm trước',year:2025,state:'active',st:'over',type:'PQ',owner:'QA A',support:'QA B',dlVmp:'2025-12-31',_raw:{status_protocol:'completed',status_validation:'not_started'}},
+ {id:'NEW/2026-PQ',code:'NEW/2026-PQ',obj:'NEW',name:'Mục tiêu tháng này',year:2026,state:'active',st:'todo',type:'PQ',owner:'QA A',dlVmp:'2026-12-25',_raw:{status_protocol:'completed'}},
+ {id:'UNDATED/2026',code:'UNDATED/2026',obj:'UNDATED',name:'Chưa lên lịch',year:2026,state:'active',st:'plan',type:'PQ',owner:'Chưa phân công',dlVmp:null,_raw:{}},
+ {id:'DONE/2025',code:'DONE/2025',obj:'DONE',name:'Hồ sơ đã xong',year:2025,state:'active',st:'done',type:'PQ',dlVmp:'2025-11-01',_raw:{status_vmp:'completed'}},
+];
+const people=[{id:'81000000-0000-4000-8000-000000000001',name:'QA A'}];
+let entries=[], failSave=false, failRead=false, conflict=false, rightsRevoked=false, failYearRead=false;
+const click=async(p,text)=>{const ok=await p.evaluate(t=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);if(b){b.click();return true;}return false;},text);assert.ok(ok,`button ${text}`);};
+const text=async p=>p.$eval('[data-planning-page]',el=>el.textContent);
+async function open(readonly=false){
+ const p=await browser.newPage();await p.setViewport({width:1280,height:900});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));
+ await caiGiaLap(p,{supabaseUrl:sb,nowMs:now,previewOrigin:root,mangNghiemNgat:true,suaKho:k=>{
+  k.rpc_my_ui_access.screens.planning={can_view:true,data_scope:'all',actions:readonly?['view']:['view','edit']};
+  if(readonly)k.rpc_my_ui_access.business_role='qa_staff';
+  const dash=k.rpc_get_vmp_dashboard_v2;
+  const fields=k.rpc_my_editable_progress_rights.rights[0].editable_fields;
+  k.rpc_my_editable_progress_rights.rights.push({validation_code:'OLD/2025-PQ',editable_fields:fields,view_reason:'Planning old year fixture'});
+  const rightsPayload=k.rpc_my_editable_progress_rights;
+  k.rpc_my_editable_progress_rights=()=>rightsRevoked?{ok:true,rights:[]}:rightsPayload;
+  const canonicalOld={...dash.activities[0],...activities[0],version:7,canonical_deadline:'2025-12-31',days_left:-337,status_as_of:'2026-12-03',_raw:{...dash.activities[0]._raw,...activities[0]._raw,version:7,tt_de_cuong:'not_started',tt_tham_dinh:'not_started',tt_bao_cao:'not_started',tt_vmp:'not_started',ngay_de_cuong:null,ngay_tham_dinh:null,ngay_bao_cao:null,ngay_vmp:null}};
+  k.rpc_get_vmp_dashboard_v2=args=>args.p_year===2025&&failYearRead?null:args.p_year===2025?{...dash,year:2025,activities:[canonicalOld]}:dash;
+  k.rpc_update_progress=args=>{
+   assert.equal(args.p_validation_code,'OLD/2025-PQ');
+   if(args.p_expected_version!==canonicalOld.version)return {ok:false,code:'version_conflict',error:'Phiên bản đã thay đổi'};
+   assert.ok(args.p_reason);canonicalOld.version++;canonicalOld._raw.version=canonicalOld.version;
+   if(args.p_patch.status_protocol)canonicalOld._raw.tt_de_cuong=args.p_patch.status_protocol;
+   if(process.env.PLANNING_READBACK_FAIL)failYearRead=true;
+   return {ok:true,version:canonicalOld.version};
+  };
+  k.rpc_get_work_planning=args=>failRead?{ok:false,error:'Không tải được kế hoạch thử nghiệm'}:{ok:true,can_edit:!readonly,activities,entries,people:readonly?[]:people};
+  k.rpc_save_work_plan=a=>{
+   if(failSave)return {ok:false,error:'Chưa lưu được kế hoạch thử nghiệm'};
+   if(conflict)return {ok:false,error_code:'CONFLICT',error:'Kế hoạch đã thay đổi. Tải lại để xem bản mới trước khi sửa.'};
+   const d=new Date(a.p_anchor+'T00:00:00Z');if(a.p_kind==='month')d.setUTCDate(1);else d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
+   const start=d.toISOString().slice(0,10);
+   const old=entries.find(e=>e.plan_item_id===a.p_plan_item_id&&e.period_kind===a.p_kind&&e.period_start===start);
+   assert.equal(a.p_expected_version,old?.version??0);assert.ok(a.p_reason.trim());
+   const entry={id:old?.id??`plan-${entries.length}`,plan_item_id:a.p_plan_item_id,period_kind:a.p_kind,period_start:start,scheduled_on:a.p_scheduled_on,stage:a.p_stage,objective:a.p_objective,assignee_id:a.p_assignee_id,assignee_name:'QA A',version:(old?.version??0)+1};
+   entries=entries.filter(e=>e.id!==entry.id).concat(entry);return {ok:true,entry};
+  };
+ }});await nhetPhien(p,{supabaseUrl:sb});await p.goto(root+'#v=planning',{waitUntil:'networkidle0'});
+ await p.waitForSelector('[data-planning-page]',{timeout:12000});return {p,errors};
+}
+async function fill(p){
+ await p.waitForFunction(()=>document.activeElement?.id==='planning-objective');
+ await p.select('#planning-stage','vmp');await p.select('#planning-assignee',people[0].id);
+ await p.focus('#planning-objective');await p.keyboard.sendCharacter('Hoàn tất VMP tồn năm trước');
+ await p.$eval('#planning-day',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-04');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+ await p.type('#planning-reason','Ưu tiên hoàn thành VMP');
+}
+try{
+ const {p,errors}=await open();
+ if(process.env.PLANNING_LINK_ONLY){
+  await p.click('[data-planning-item="OLD/2025-PQ"] button:last-child');
+  await p.waitForFunction(()=>[...document.querySelectorAll('[role=dialog]')].some(e=>e.textContent.includes('OLD/2025-PQ')),{timeout:10000});
+  if(process.env.PLANNING_SAVE_TWICE){
+   await p.waitForSelector('#pem-tt_de_cuong');await p.select('#pem-tt_de_cuong','Đang thực hiện');await p.type('#pem-ly-do','Cập nhật công việc tồn');await click(p,'Lưu 1 thay đổi');await p.waitForSelector('[role=dialog]',{hidden:true});await p.waitForNetworkIdle({idleTime:1200,timeout:15000});
+   if(process.env.PLANNING_READBACK_FAIL){
+    await p.waitForFunction(()=>document.body.textContent.includes('Đã lưu tiến độ nhưng chưa tải lại được hồ sơ'));
+    assert.equal(await p.$$eval('[data-progress-item="OLD/2025-PQ"]',e=>e.length),0,'failed readback clears stale older item');
+   }else{
+   await p.click('[data-progress-item="OLD/2025-PQ"] button[title="Cập nhật tiến độ"]');await p.waitForSelector('#pem-tt_de_cuong');
+   assert.equal(await p.$eval('#pem-tt_de_cuong',e=>e.value),'Đang thực hiện','old-year progress readback after save');
+   await p.select('#pem-tt_de_cuong','Chưa hoàn thành');await p.type('#pem-ly-do','Điều chỉnh theo bản mới');await click(p,'Lưu 1 thay đổi');await p.waitForSelector('[role=dialog]',{hidden:true});await p.waitForNetworkIdle({idleTime:1200,timeout:15000});
+   await p.click('[data-progress-item="OLD/2025-PQ"] button[title="Cập nhật tiến độ"]');await p.waitForSelector('#pem-tt_de_cuong');
+   assert.equal(await p.$eval('#pem-tt_de_cuong',e=>e.value),'Chưa hoàn thành','second save used fresh expected version');
+   }
+  }
+  rightsRevoked=true;await p.evaluate(()=>window.dispatchEvent(new Event('focus')));await p.waitForSelector('[role=dialog]',{hidden:true});
+  console.log('PASS prior year planner opens canonical progress form and closes on rights revoke');await p.close();process.exitCode=0;
+ }else{
+ assert.match(await text(p),/Việc trôi năm trước/);assert.match(await text(p),/Chưa lên lịch/);
+ assert.doesNotMatch(await text(p),/Hồ sơ đã xong/);
+ await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);
+ failSave=true;await click(p,'Lưu kế hoạch');await p.waitForFunction(()=>document.body.textContent.includes('Chưa lưu được kế hoạch thử nghiệm'));
+ assert.equal(await p.$eval('#planning-objective',e=>e.value),'Hoàn tất VMP tồn năm trước');
+ failSave=false;await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
+ assert.match(await p.$eval('[data-saved-plans]',e=>e.textContent),/Hoàn tất VMP tồn năm trước/);
+ await p.reload({waitUntil:'networkidle0'});await p.waitForSelector('[data-saved-plans]');
+ assert.match(await p.$eval('[data-saved-plans]',e=>e.textContent),/Hoàn tất VMP tồn năm trước/);
+ await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-month-plans]');
+ assert.match(await p.$eval('[data-month-plans]',e=>e.textContent),/Hoàn tất VMP tồn năm trước/);
+ await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
+ assert.equal(entries.length,2,'month + week stored independently');
+ assert.equal(entries[1].scheduled_on,'2026-12-04','chosen day persisted');
+ await p.$eval('[data-other-items]',e=>{e.open=true;});
+ await p.click('[data-other-items] [data-planning-item="NEW/2026-PQ"] [data-add-plan]');
+ await p.waitForSelector('#planning-objective');assert.match(await p.$eval('[role=dialog]',e=>e.textContent),/Mục tiêu tháng này/);await click(p,'Hủy');
+
+ await p.click('[data-saved-plans] [data-edit-plan]');await p.waitForSelector('#planning-objective');conflict=true;
+ await p.type('#planning-reason','Xung đột thử nghiệm');await click(p,'Lưu kế hoạch');await p.waitForFunction(()=>document.body.textContent.includes('Kế hoạch đã thay đổi'));
+ assert.ok(await p.$('#planning-objective'),'conflict retains form');conflict=false;await click(p,'Hủy');
+ await p.setViewport({width:375,height:812});
+ assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile no page overflow');
+ assert.deepEqual(errors,[]);
+ await p.screenshot({path:'/home/admin1/VMP/.cpc1/work-planning-20261203/mobile.png',fullPage:true});
+ await p.setViewport({width:1440,height:1000});await p.screenshot({path:'/home/admin1/VMP/.cpc1/work-planning-20261203/desktop.png',fullPage:true});await p.close();
+ const ro=await open(true);assert.equal(await ro.p.$$eval('[data-add-plan],[data-edit-plan]',e=>e.length),0,'read-only has no write controls');await ro.p.close();
+ failRead=true;const er=await open();await er.p.waitForFunction(()=>document.body.textContent.includes('Không tải được kế hoạch'));assert.equal(await er.p.$$eval('[data-add-plan]',e=>e.length),0,'error does not show stale tasks');await er.p.close();
+ console.log('PASS planning browser month/week/backlog/save/reload/error/conflict/readonly/mobile (synthetic auth + API fixture)');
+ }
+}catch(e){for(const p of await browser.pages()){console.error((await p.evaluate(()=>document.body.innerText)).slice(-8000));}throw e;}finally{await browser.close();}

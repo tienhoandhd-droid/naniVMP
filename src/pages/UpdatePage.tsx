@@ -18,6 +18,7 @@ import { createVisibleRefreshController } from "../lib/visibleRefresh.ts";
 import {
   createProgressRightsGenerationGate,
   fetchMyEditableProgressRights,
+  fetchVmpDataFromSupabase,
 } from "../lib/supabaseData.ts";
 import {
   filterEditableProgressActivities,
@@ -67,7 +68,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
     userName?: string,
     reason?: string,
     expectedVersion?: number,
-  ) => void;
+  ) => unknown | Promise<unknown>;
   onReload?: () => void | Promise<unknown>;
   readOnly?: boolean;
   /** Link Today đầy đủ; chỉ consume sau khi tập quyền hiện tại cho kết quả. */
@@ -104,6 +105,10 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
   const [focusAlert, setFocusAlert] = useState("");
   // Chỉ giữ mã không nhạy cảm; Activity luôn được suy lại từ readableActs mỗi render.
   const [pinnedValidationCode, setPinnedValidationCode] = useState<string | null>(null);
+  const [linkedActivity, setLinkedActivity] = useState<{activity: PlanActivity; year: number} | null>(null);
+  const effectiveReadableActs = useMemo(() => linkedActivity
+    && !readableActs.some(a => progressValidationCode(a) === progressValidationCode(linkedActivity.activity))
+    ? [...readableActs, linkedActivity.activity] : readableActs, [readableActs, linkedActivity]);
   const rightsGate = useRef(createProgressRightsGenerationGate());
   const [rightsState, setRightsState] = useState<ProgressRightsState>(progressRightsLoadingState);
   const reloadRights = useCallback(async () => {
@@ -147,8 +152,8 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
   const focusCandidate = useMemo(() => {
     if (!pinnedValidationCode || rightsState.status !== "ready"
       || !rightsState.rights.has(pinnedValidationCode)) return null;
-    return readableActs.find((activity) => progressValidationCode(activity) === pinnedValidationCode) ?? null;
-  }, [pinnedValidationCode, readableActs, rightsState]);
+    return effectiveReadableActs.find((activity) => progressValidationCode(activity) === pinnedValidationCode) ?? null;
+  }, [pinnedValidationCode, effectiveReadableActs, rightsState]);
   const scopedActs = useMemo(() => {
     if (rightsState.status !== "ready") return [];
     const allowed = filterEditableProgressActivities(acts, rightsState.rights);
@@ -317,7 +322,21 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
     setQ(resolution.validationCode);
     /* B1 (anh Hoàn chốt 30/08): từ "Hôm nay" bấm sang là mở luôn hộp sửa
        đúng hạng mục — không phải tự tìm dòng rồi bấm "Cập nhật" nữa. */
-    const hangMuc = readableActs.find((activity) => progressValidationCode(activity) === resolution.validationCode);
+    const hangMuc = effectiveReadableActs.find((activity) => progressValidationCode(activity) === resolution.validationCode);
+    if (!hangMuc && resolution.source === "planning" && Number.isInteger(resolution.year)
+      && resolution.year! >= 2000 && resolution.year! <= 2200) {
+      let active = true;
+      setFocusAlert(`Đang tải hồ sơ VMP ${resolution.validationCode}…`);
+      void fetchVmpDataFromSupabase(resolution.year).then(dataset => {
+        if (!active) return;
+        const activity = dataset.activities.find(a => progressValidationCode(a) === resolution.validationCode);
+        if (activity) setLinkedActivity({activity, year: resolution.year!});
+        else { setFocusAlert(`Không còn xem được hồ sơ ${resolution.validationCode}. Tải lại kế hoạch để kiểm tra phạm vi.`); onProgressLinkConsumed?.(); }
+      }).catch(() => {
+        if (active) { setFocusAlert(`Chưa tải được hồ sơ ${resolution.validationCode}. Mở lại từ kế hoạch để thử lại.`); onProgressLinkConsumed?.(); }
+      });
+      return () => { active = false; };
+    }
     if (hangMuc) { setEdit(hangMuc); setQuick(false); }
     setFix("all");
     setStageF("all");
@@ -327,7 +346,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
     setTrang(0);
     setFocusAlert("");
     onProgressLinkConsumed?.();
-  }, [onProgressLinkConsumed, pendingProgressLink, readableActs, rightsState]);
+  }, [onProgressLinkConsumed, pendingProgressLink, effectiveReadableActs, rightsState]);
 
   const clearSearch = () => { setQ(""); setPinnedValidationCode(null); };
   const hasFilter = fix !== "all" || stageF !== "all" || fst !== "all" || !!q.trim() || period !== "all" || hienNgung;
@@ -342,10 +361,41 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
   const handleProgressReload = useCallback(async () => {
     try {
       await onReload?.();
+      if (linkedActivity) {
+        const dataset = await fetchVmpDataFromSupabase(linkedActivity.year);
+        const activity = dataset.activities.find(a => progressValidationCode(a) === progressValidationCode(linkedActivity.activity));
+        setLinkedActivity(activity ? {activity, year: linkedActivity.year} : null);
+      }
+    } catch {
+      setLinkedActivity(null);
+      setPinnedValidationCode(null);
+      setFocusAlert("Chưa tải lại được hồ sơ. Mở lại từ kế hoạch để kiểm tra bản mới trước khi sửa tiếp.");
     } finally {
       await reloadRights();
     }
-  }, [onReload, reloadRights]);
+  }, [onReload, reloadRights, linkedActivity]);
+  // Ordinary progress saves refresh the shell's current year only. A planning
+  // link can target an older year, so reload that canonical record before reuse.
+  const saveProgress = useCallback(async (...args: Parameters<NonNullable<typeof onUpdate>>) => {
+    if (!onUpdate) return;
+    const result = await onUpdate(...args);
+    if (result && typeof result === "object" && "ok" in result && result.ok === false) return result;
+    if (linkedActivity && progressValidationCode(linkedActivity.activity) === args[0]) {
+      try {
+        const dataset = await fetchVmpDataFromSupabase(linkedActivity.year);
+        const activity = dataset.activities.find(a => progressValidationCode(a) === args[0]);
+        setLinkedActivity(activity ? {activity, year: linkedActivity.year} : null);
+        if (!activity) setPinnedValidationCode(null);
+      } catch {
+        // The write succeeded. Do not invite a duplicate write or retain a stale
+        // version when only the confirmation read failed.
+        setLinkedActivity(null);
+        setPinnedValidationCode(null);
+        setFocusAlert("Đã lưu tiến độ nhưng chưa tải lại được hồ sơ. Mở lại từ kế hoạch để kiểm tra bản mới trước khi sửa tiếp.");
+      }
+    }
+    return result;
+  }, [onUpdate, linkedActivity]);
   const doiTrangThai = async (id: string, newState: string, reason?: string) => {
     // S3-G: gọi RPC rpc_set_item_state (010) — lý do nhập ngay trong hộp.
     // Báo kết quả bằng toast của app (A4) thay vì alert() chặn màn hình.
@@ -662,7 +712,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
           return list.slice(i + 1).find((a) => canDoiTrangThai || (a.state || a._raw?.state || "active") === "active") || null;
         })()}
         onOpenNext={(a) => { setEdit(a); setQuick(false); }}
-        onSave={onUpdate ?? (() => { /* chưa nối hàm cập nhật */ })}
+        onSave={saveProgress}
         onChangeState={doiTrangThai}
       />}
     </div>

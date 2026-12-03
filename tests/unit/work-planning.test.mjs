@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const model = await import("../../src/features/planning/planningModel.ts").catch((error) => {
+  if (error.code === "ERR_MODULE_NOT_FOUND") return {};
+  throw error;
+});
+const call = (name, ...args) => {
+  assert.equal(typeof model[name], "function", `${name} must implement VMP planning behavior`);
+  return model[name](...args);
+};
+const period = { kind: "month", start: "2026-12-01", end: "2026-12-31" };
+const activity = (id, fields = {}) => ({
+  id, code: "SAME-OBJECT", obj: "SAME-OBJECT", type: "PQ", year: 2026,
+  state: "active", st: "todo", dlVmp: "2026-12-15", ...fields,
+});
+const entry = (id, fields = {}) => ({
+  id: `plan-${id}`, plan_item_id: id, period_kind: "month", period_start: "2026-12-01",
+  scheduled_on: "2026-12-15", stage: "vmp", objective: "Hoàn thành VMP",
+  assignee_id: "person-1", assignee_name: "QA A", version: 1, ...fields,
+});
+const board = (activities, entries = [], p = period) => call("buildPlanningBoard", activities, entries, p, "2026-12-03");
+
+test("normalizes month and Monday-Sunday week across month and year boundaries", () => {
+  assert.deepEqual(call("getPlanningPeriod", "month", "2024-02-29"), {
+    kind: "month", start: "2024-02-01", end: "2024-02-29",
+  });
+  assert.deepEqual(call("getPlanningPeriod", "week", "2027-01-03"), {
+    kind: "week", start: "2026-12-28", end: "2027-01-03",
+  });
+  assert.deepEqual(call("getPlanningPeriod", "week", "2026-12-01"), {
+    kind: "week", start: "2026-11-30", end: "2026-12-06",
+  });
+  assert.deepEqual(call("getPlanningPeriod", "week", "2026-12-07"), {
+    kind: "week", start: "2026-12-07", end: "2026-12-13",
+  });
+});
+
+test("rejects impossible or non-ISO dates and unsupported periods", () => {
+  assert.equal(typeof model.getPlanningPeriod, "function");
+  for (const date of ["2026-02-29", "2026-13-01", "2026-04-31", "2026-1-01", "2026-01-01T00:00:00Z", "1999-12-31", "2201-01-01", ""]) {
+    assert.throws(() => model.getPlanningPeriod("month", date), undefined, date);
+  }
+  assert.throws(() => model.getPlanningPeriod("quarter", "2026-12-03"));
+});
+
+test("includes prior-year and overdue or undated unfinished VMP without borrowing report dates", () => {
+  const result = board([
+    activity("old-year", { year: 2025, dlVmp: "2027-01-01" }),
+    activity("old-date", { dlVmp: "2026-11-30" }),
+    activity("no-date", { dlVmp: null, target: "2026-12-15", dlReport: "2026-12-15" }),
+    activity("in-month"),
+    activity("future", { dlVmp: "2027-01-01" }),
+  ]);
+  assert.deepEqual(result.backlog.map((a) => a.id), ["old-date", "old-year", "no-date"]);
+  assert.deepEqual(result.upcoming.map((a) => a.id), ["in-month"]);
+});
+
+test("excludes completed, not applicable, cancelled and inactive items from work to schedule", () => {
+  const result = board([
+    activity("done", { st: "done" }),
+    activity("actual", { actVmp: "2026-12-01" }),
+    activity("na", { state: "not_applicable" }),
+    activity("cancelled", { _raw: { item_state: "cancelled" }, state: undefined }),
+    activity("inactive", { _raw: { is_active: false } }),
+    activity("active"),
+  ]);
+  assert.deepEqual(result.backlog, []);
+  assert.deepEqual(result.upcoming.map((a) => a.id), ["active"]);
+});
+
+test("joins plans by canonical activity id, keeps completed plans, and does not duplicate work", () => {
+  const old = activity("old", { dlVmp: "2026-11-01" });
+  const done = activity("done", { st: "done" });
+  const result = board([old, old, done], [entry("old"), entry("old"), entry("done"), entry("not-visible")]);
+  assert.deepEqual(result.planned.map((row) => row.activity.id), ["done", "old"]);
+  assert.deepEqual(result.planned.map((row) => row.stageDone), [true, false]);
+  assert.deepEqual(result.backlog.map((a) => a.id), ["old"]);
+  assert.deepEqual(result.upcoming, []);
+});
+
+test("uses actual VMP stage progress and does not mark a different stage complete", () => {
+  const a = activity("stages", { _raw: { tt_de_cuong: "Hoàn thành", status_validation: "in_progress", actual_report_date: "2026-12-01" } });
+  assert.equal(call("planningStageDone", a, "protocol"), true);
+  assert.equal(call("planningStageDone", a, "validation"), false);
+  assert.equal(call("planningStageDone", a, "report"), true);
+  assert.equal(call("planningStageDone", a, "vmp"), false);
+  assert.equal(call("planningStageDone", activity("no-progress", { _raw: { actual_report_date: "2026-02-30" } }), "report"), false);
+  assert.equal(call("planningStageDone", activity("vmp-done", { st: "done" }), "vmp"), true);
+});
+
+test("weekly board shows both overlapping month plans once and only its own week plans", () => {
+  const p = { kind: "week", start: "2026-11-30", end: "2026-12-06" };
+  const result = board([activity("a"), activity("b")], [
+    entry("a", { id: "month-nov", period_start: "2026-11-01", scheduled_on: "2026-11-30" }),
+    entry("a", { id: "month-dec" }),
+    entry("a", { id: "month-dec" }),
+    entry("b", { id: "month-oct", period_start: "2026-10-01" }),
+    entry("b", { id: "week-b", period_kind: "week", period_start: "2026-11-30", scheduled_on: "2026-12-03" }),
+    entry("a", { id: "other-week", period_kind: "week", period_start: "2026-12-07" }),
+  ], p);
+  assert.deepEqual(result.monthEntries.map((row) => row.entry.id), ["month-nov", "month-dec"]);
+  assert.deepEqual(result.planned.map((row) => row.entry.id), ["week-b"]);
+});
+
+test("includes both period deadline boundaries, sorts deterministically and never mutates inputs", () => {
+  const activities = [activity("z", { dlVmp: "2026-12-01" }), activity("a", { dlVmp: "2026-12-01" }), activity("last", { dlVmp: "2026-12-31" })];
+  const before = structuredClone(activities);
+  assert.deepEqual(board(activities).upcoming.map((a) => a.id), ["a", "z", "last"]);
+  assert.deepEqual(activities, before);
+});
+
+ test("does not label undated future-year VMP as slipped work", () => {
+   const result = board([activity("next-year", { year: 2027, dlVmp: null }), activity("this-year", { dlVmp: null })]);
+   assert.deepEqual(result.backlog.map((a) => a.id), ["this-year"]);
+ });
+
+test("keeps future-due active VMP selectable for deliberate early planning", () => {
+  const result = board([
+    activity("next-month", { dlVmp: "2027-01-15" }),
+    activity("next-year-undated", { year: 2027, dlVmp: null }),
+    activity("done-future", { st: "done", dlVmp: "2027-02-01" }),
+  ]);
+  assert.deepEqual(result.other?.map((a) => a.id), ["next-month", "next-year-undated"]);
+});
+
+test("carries unfinished earlier scheduled goals even when the VMP deadline remains future", () => {
+  const activities = [
+    activity("unfinished", { dlVmp: "2027-01-15", _raw: { status_protocol: "in_progress" } }),
+    activity("stage-done", { dlVmp: "2027-01-16", _raw: { status_protocol: "completed" } }),
+    activity("vmp-done", { dlVmp: "2027-01-17", st: "done" }),
+    activity("current-month", { dlVmp: "2026-12-15" }),
+  ];
+  const earlier = { period_kind: "week", period_start: "2026-11-23", scheduled_on: "2026-11-27", stage: "protocol" };
+  const result = board(activities, [
+    entry("unfinished", { id: "earlier-1", ...earlier }),
+    entry("unfinished", { id: "earlier-2", ...earlier, period_start: "2026-11-16" }),
+    entry("stage-done", { ...earlier }),
+    entry("vmp-done", { ...earlier }),
+    entry("current-month", { ...earlier, scheduled_on: "2026-11-30" }),
+  ]);
+  assert.deepEqual(result.backlog.map((a) => a.id), ["current-month", "unfinished"]);
+  assert.deepEqual(result.upcoming, []);
+  assert.deepEqual(result.other?.map((a) => a.id), ["stage-done"]);
+});

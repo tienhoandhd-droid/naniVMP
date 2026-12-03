@@ -28,7 +28,7 @@ export const NAV_GROUP_ORDER = ["work", "monitor", "analysis", "admin"] as const
  *  toàn nhà máy khi người dùng chỉ có quyền hẹp là vừa vô ích vừa dễ
  *  khiến họ tưởng mình mất quyền. */
 export const ORDERED_SCREEN_IDS: readonly ScreenId[] = [
-  "today", "progress", "source",
+  "today", "planning", "progress", "source",
   "overview", "timeline", "alerts",
   "workload", "reports", "rules",
   "accounts", "phanquyen", "health", "audit", "admin",

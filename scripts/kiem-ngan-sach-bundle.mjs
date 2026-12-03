@@ -11,7 +11,7 @@
  *   1. CSS entry (index-*.css)        ≤ 200KB   (hiện ~180KB)
  *   2. JS đường găng gzip             ≤ 220KB   (index + vendor-react +
  *      vendor-supabase; hiện ~193KB. exceljs/three lazy — không tính)
- *   3. Tổng dist/                     ≤ 6MB     (hiện ~4,4MB)
+ *   3. Tổng dist/                     ≤ 6MiB + 32KiB (màn kế hoạch lazy 03/12/2026)
  *   4. PNG trong dist/                = 1       (chỉ logo-cpc1hn.png 35KB;
  *      tranh Ngư đồ phải là .webp, PNG nguồn ở designs/art-goc/)
  * ===================================================================== */
@@ -32,6 +32,11 @@ function* duyet(dir) {
   }
 }
 
+// 03/12/2026: add one lazy planning screen (~20KiB JS + 5KiB CSS), plus
+// the prior-year progress bridge. Keep critical-path budgets unchanged.
+const MAX_DIST_BYTES = 6 * KB * KB + 32 * KB;
+let planningJs = null;
+let planningCss = null;
 let tongDist = 0;
 const png = [];
 let cssEntry = null;
@@ -42,6 +47,8 @@ for (const f of duyet(DIST)) {
   const st = statSync(f);
   tongDist += st.size;
   const ten = f.split(/[\\/]/).pop();
+  if (/^PlanningPage-[\w-]+\.js$/.test(ten)) planningJs = gzipSync(readFileSync(f)).length;
+  if (/^PlanningPage-[\w-]+\.css$/.test(ten)) planningCss = st.size;
   if (ten.endsWith(".png")) png.push(ten);
   if (/^index-[\w-]+\.css$/.test(ten)) cssEntry = { ten, size: st.size };
   if (GANG_RE.test(ten)) jsGang.push([ten, gzipSync(readFileSync(f)).length]);
@@ -58,7 +65,9 @@ const gangGzip = jsGang.reduce((s, [, b]) => s + b, 0);
 bao(jsGang.length >= 3 && gangGzip <= 220 * KB,
   `JS đường găng gzip (${jsGang.map(([t]) => t.split("-")[0]).join("+")}): ${(gangGzip / KB).toFixed(1)}KB (ngân sách 220KB)`);
 
-bao(tongDist <= 6 * KB * KB, `Tổng dist: ${(tongDist / KB / KB).toFixed(2)}MB (ngân sách 6MB)`);
+bao(tongDist <= MAX_DIST_BYTES, `Tổng dist: ${(tongDist / KB / KB).toFixed(2)}MiB (ngân sách 6MiB + 32KiB kế hoạch)`);
+bao(planningJs !== null && planningJs <= 12 * KB, `JS kế hoạch lazy gzip: ${((planningJs ?? 0) / KB).toFixed(1)}KB (ngân sách 12KB)`);
+bao(planningCss !== null && planningCss <= 8 * KB, `CSS kế hoạch lazy: ${((planningCss ?? 0) / KB).toFixed(1)}KB (ngân sách 8KB)`);
 
 bao(png.length === 1 && png[0] === "logo-cpc1hn.png",
   `PNG trong dist: ${png.join(", ") || "(không có)"} (chỉ được logo-cpc1hn.png)`);

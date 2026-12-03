@@ -3,6 +3,7 @@ import type { ScreenId } from "./access.ts";
 /** Authority tiêu đề cho cả route hiện trong menu, route ẩn và alias URL. */
 export const SCREEN_TITLES = {
   today: "Việc hôm nay",
+  planning: "Kế hoạch VMP",
   overview: "Tổng quan VMP",
   timeline: "Dòng thời gian VMP",
   alerts: "Cảnh báo & ưu tiên",

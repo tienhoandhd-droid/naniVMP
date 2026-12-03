@@ -1,0 +1,150 @@
+import type { Activity } from "../../types/domain.ts";
+import { isVmpComplete, vmpDeadlineDate } from "../../lib/vmpDeadlineModel.ts";
+import { wlIsDone } from "../../utils/helpers.ts";
+
+export type PlanningKind = "month" | "week";
+export type PlanningStage = "protocol" | "validation" | "report" | "vmp";
+export interface PlanningPeriod {
+  kind: PlanningKind;
+  start: string;
+  end: string;
+}
+export interface PlanningEntry {
+  id: string;
+  plan_item_id: string;
+  period_kind: PlanningKind;
+  period_start: string;
+  scheduled_on: string;
+  stage: PlanningStage;
+  objective: string;
+  assignee_id: string;
+  assignee_name: string;
+  version: number;
+}
+export interface PlanningSnapshot {
+  activities: Activity[];
+  entries: PlanningEntry[];
+  people: { id: string; name: string }[];
+  can_edit: boolean;
+}
+export interface PlannedActivity {
+  activity: Activity;
+  entry: PlanningEntry;
+  stageDone: boolean;
+}
+export interface PlanningBoard {
+  planned: PlannedActivity[];
+  backlog: Activity[];
+  upcoming: Activity[];
+  other: Activity[];
+  monthEntries: PlannedActivity[];
+}
+export const STAGE_LABELS: Record<PlanningStage, string> = {
+  protocol: "Đề cương",
+  validation: "Thẩm định",
+  report: "Báo cáo",
+  vmp: "Hoàn thành VMP",
+};
+
+function isoDay(value: unknown): string | null {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? value : null;
+}
+const dayString = (date: Date): string => date.toISOString().slice(0, 10);
+
+/** Calendar arithmetic uses UTC solely to keep the supplied calendar day stable. */
+export function getPlanningPeriod(kind: PlanningKind, anchor: string): PlanningPeriod {
+  const value = isoDay(anchor);
+  if (!value || value < "2000-01-01" || value > "2200-12-31" || !["month", "week"].includes(kind)) {
+    throw new Error("Chọn kỳ tháng hoặc tuần và ngày hợp lệ trong năm 2000–2200.");
+  }
+  const start = new Date(`${value}T00:00:00Z`);
+  const end = new Date(start);
+  if (kind === "month") {
+    start.setUTCDate(1);
+    end.setUTCMonth(end.getUTCMonth() + 1, 0);
+  } else {
+    start.setUTCDate(start.getUTCDate() - (start.getUTCDay() + 6) % 7);
+    end.setTime(start.getTime());
+    end.setUTCDate(end.getUTCDate() + 6);
+  }
+  return { kind, start: dayString(start), end: dayString(end) };
+}
+
+const STAGE_FIELDS: Record<Exclude<PlanningStage, "vmp">, { statuses: string[]; dates: string[] }> = {
+  protocol: { statuses: ["tt_de_cuong", "status_protocol"], dates: ["actProtocol", "actual_protocol_date", "ngay_de_cuong"] },
+  validation: { statuses: ["tt_tham_dinh", "status_validation"], dates: ["actValidation", "actual_validation_date", "ngay_tham_dinh"] },
+  report: { statuses: ["tt_bao_cao", "status_report"], dates: ["actReport", "actual_report_date", "ngay_bao_cao"] },
+};
+
+/** Scheduling a task cannot finish it: only saved VMP progress supplies this flag. */
+export function planningStageDone(activity: Activity, stage: PlanningStage): boolean {
+  if (stage === "vmp") return isVmpComplete(activity);
+  const fields = STAGE_FIELDS[stage];
+  if (!fields) return false;
+  return [activity, activity._raw ?? {}].some((source) =>
+    fields.statuses.some((key) => wlIsDone(source[key]))
+      || fields.dates.some((key) => isoDay(source[key]) !== null));
+}
+
+function isActive(activity: Activity): boolean {
+  const raw = activity._raw ?? {};
+  return activity.is_active !== false && raw.is_active !== false
+    && [activity.state, activity.item_state, raw.state, raw.item_state]
+      .every((state) => state == null || state === "" || state === "active");
+}
+
+function activityOrder(a: Activity, b: Activity): number {
+  return (vmpDeadlineDate(a) ?? "9999-12-31").localeCompare(vmpDeadlineDate(b) ?? "9999-12-31")
+    || a.id.localeCompare(b.id);
+}
+
+/** All inputs must already be scoped by the server to readable VMP items. */
+export function buildPlanningBoard(
+  activities: Activity[], entries: PlanningEntry[], period: PlanningPeriod, today: string,
+): PlanningBoard {
+  if (!isoDay(today)) throw new Error("Ngày hiện tại không hợp lệ.");
+  const byId = new Map<string, Activity>();
+  for (const activity of activities) {
+    if (isActive(activity) && !byId.has(activity.id)) byId.set(activity.id, activity);
+  }
+  const seenEntries = new Set<string>();
+  const joined: PlannedActivity[] = [];
+  for (const entry of entries) {
+    const activity = byId.get(entry.plan_item_id);
+    // The unique server key is repeated here to keep refresh/merged snapshots deterministic.
+    const key = `${entry.period_kind}:${entry.period_start}:${entry.plan_item_id}`;
+    if (!activity || seenEntries.has(key)) continue;
+    seenEntries.add(key);
+    joined.push({ activity, entry, stageDone: planningStageDone(activity, entry.stage) });
+  }
+  const planOrder = (a: PlannedActivity, b: PlannedActivity): number =>
+    a.entry.scheduled_on.localeCompare(b.entry.scheduled_on) || a.activity.id.localeCompare(b.activity.id);
+  const planned = joined.filter(({ entry }) => entry.period_kind === period.kind && entry.period_start === period.start).sort(planOrder);
+  const monthEntries = period.kind === "week" ? joined.filter(({ entry }) =>
+    entry.period_kind === "month" && entry.period_start.slice(0, 7) >= period.start.slice(0, 7)
+      && entry.period_start.slice(0, 7) <= period.end.slice(0, 7)).sort(planOrder) : [];
+  const unfinishedEarlier = new Set(joined
+    .filter(({ entry, stageDone }) => entry.scheduled_on < period.start && !stageDone)
+    .map(({ activity }) => activity.id));
+  const backlog: Activity[] = [];
+  const upcoming: Activity[] = [];
+  const other: Activity[] = [];
+  for (const activity of byId.values()) {
+    if (isVmpComplete(activity)) continue;
+    const deadline = vmpDeadlineDate(activity);
+    const year = Number(activity.year ?? activity._raw?.year);
+    if (unfinishedEarlier.has(activity.id)
+      || (Number.isFinite(year) && year < Number(period.start.slice(0, 4)))
+      || (!deadline && (!Number.isFinite(year) || year <= Number(period.end.slice(0, 4))))
+      || (deadline !== null && deadline < period.start)) {
+      backlog.push(activity);
+    } else if (deadline !== null && deadline <= period.end) {
+      upcoming.push(activity);
+    } else {
+      other.push(activity);
+    }
+  }
+  return { planned, backlog: backlog.sort(activityOrder), upcoming: upcoming.sort(activityOrder), other: other.sort(activityOrder), monthEntries };
+}

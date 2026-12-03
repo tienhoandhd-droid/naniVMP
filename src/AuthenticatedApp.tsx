@@ -117,6 +117,7 @@ const taiReportsView = () => import("./components/dashboard/ReportsView.tsx");
 const TimelineView = lazy(nhapCoThuLai(taiTimelinePage));
 const AlertsView = lazy(nhapCoThuLai(taiAlertsPage));
 const CatalogView = lazy(nhapCoThuLai(() => import("./pages/CatalogPage.tsx")));
+const PlanningView = lazy(nhapCoThuLai(() => import("./pages/PlanningPage.tsx")));
 const WorkloadView = lazy(nhapCoThuLai(() => import("./pages/WorkloadPage.tsx")));
 const SourceCatalogView = lazy(nhapCoThuLai(() => import("./pages/SourceCatalogPage.tsx")));
 const UpdateView = lazy(nhapCoThuLai(taiUpdatePage));
@@ -1075,7 +1076,7 @@ function VerifiedAppShell({ user, logout, access }: {
                 trang không có hạng mục. Ẩn đi. */}
             {(acts.length > 0 || (view === "today" && access.can("today", "view")))
               && view !== "audit" && view !== "admin" && view !== "missing"
-              && view !== "rules" && (
+              && view !== "rules" && view !== "planning" && (
               <GlobalFilterBar
                 areaSel={areaSel} setAreaSel={setAreaSel}
                 deptSel={deptSel} setDeptSel={setDeptSel}
@@ -1204,6 +1205,7 @@ function VerifiedAppShell({ user, logout, access }: {
                   được chuẩn hoá thành `alerts` và `progress` ngay tại biên
                   đọc URL, nên tới đây chỉ còn tên chuẩn. */}
               {!boundaryDuLieu && view === "alerts" && <AlertsView acts={filteredActs} />}
+              {view === "planning" && <PlanningView key={`${user.uid}:${authorizationRevision}`} canEdit={access.can("planning", "edit")} onOpenProgress={access.canView("progress") ? moTienDo : undefined} />}
               {!boundaryDuLieu && view === "workload" && <WorkloadView acts={filteredActs}
                 businessRole={access.businessRole} onReload={reloadData} />}
               {!boundaryDuLieu && view === "reports" && <ReportsView acts={filteredActs} />}

@@ -19,6 +19,10 @@ import { parse } from "@babel/parser";
 
 const CLASSIFICATION_START = "-- SOURCE_RPC_INVENTORY_BEGIN";
 const CLASSIFICATION_END = "-- SOURCE_RPC_INVENTORY_END";
+const WORK_PLANNING_REVIEWED_RPC = new Map([
+  ["rpc_get_work_planning", {identity: "rpc_get_work_planning(text,date)", classification: "guarded_explicit"}],
+  ["rpc_save_work_plan", {identity: "rpc_save_work_plan(text,text,date,date,text,text,uuid,integer,text)", classification: "guarded_explicit"}],
+]);
 const CATALOG_V2_REVIEWED_RPC = new Map([
   ["rpc_preview_catalog_change_v2", {
     identity: "rpc_preview_catalog_change_v2(uuid)",
@@ -440,6 +444,7 @@ test("every source RPC call has exactly one reviewed migration classification", 
     ...CANONICAL_DASHBOARD_REVIEWED_RPC.keys(),
     ...QA_PHU_TRACH_REVIEWED_RPC.keys(),
     ...QUALIFICATION_REVIEWED_RPC.keys(),
+    ...WORK_PLANNING_REVIEWED_RPC.keys(),
   ]) {
     assert.equal(migrationInventory.has(name), false, `${name} must remain additive to the sealed five-role baseline`);
   }
@@ -459,11 +464,12 @@ test("every source RPC call has exactly one reviewed migration classification", 
     ...CANONICAL_DASHBOARD_REVIEWED_RPC,
     ...QA_PHU_TRACH_REVIEWED_RPC,
     ...QUALIFICATION_REVIEWED_RPC,
+    ...WORK_PLANNING_REVIEWED_RPC,
   ]);
   const sourceNames = [...sourceInventory.keys()].sort();
   const reviewedNames = [...reviewedInventory.keys()].sort();
 
-  assert.equal(sourceNames.length, 120, "reviewed source HEAD must expose 120 literal RPC targets");
+  assert.equal(sourceNames.length, 122, "reviewed source HEAD must expose 122 literal RPC targets");
   const tongQuanMigration = readFileSync("supabase/migrations/20261110100000_tham_dinh_tong_quan.sql", "utf8");
   assert.match(tongQuanMigration, /function public\.cpc1_overview\(p_year integer\)[\s\S]*?stable\s*security definer\s*set search_path = ''[\s\S]*?cpc1_private\.viewer\(\)/i, "cpc1_overview must gate through viewer()");
   assert.match(tongQuanMigration, /record_pq_right\(i\.record_id, false\)/, "overview runs filter to readable records");

@@ -115,11 +115,11 @@ test("Update gộp visible refresh và chỉ consume deep link sau kết quả q
   assert.match(source, /role="alert"[\s\S]*\{focusAlert\}/);
 });
 
-test("Update derives a period-excluded focus candidate without caching an Activity", async () => {
+test("Update derives focus candidates from readable data and the separately reloaded planning year", async () => {
   const source = await readFile(new URL("../../src/pages/UpdatePage.tsx", import.meta.url), "utf8");
 
   assert.match(source, /const \[pinnedValidationCode, setPinnedValidationCode\] = useState<string \| null>\(null\)/);
-  assert.match(source, /readableActs\.find\(\(activity\) => progressValidationCode\(activity\) === pinnedValidationCode\)/);
+  assert.match(source, /effectiveReadableActs\.find\(\(activity\) => progressValidationCode\(activity\) === pinnedValidationCode\)/);
   assert.doesNotMatch(source, /const \[pinnedActivity[^\n]*useState/);
 });
 
