@@ -11,6 +11,25 @@ import type { PlanningEntry, PlanningKind, PlanningPeriod, PlanningSnapshot, Pla
 import '../features/planning/planning.css';
 const dateLabel = (day: string | null | undefined) => day ? day.split('-').reverse().join('/') : 'Chưa có hạn';
 const title = (a: Activity) => a.name || a.objName || a.obj;
+const noWork = <p className="kp-empty">Không có công việc theo bộ lọc.</p>;
+function PlanningTable({label, headers, children}: {label: string; headers: string[]; children: React.ReactNode}) {
+  return <div className="kp-table-scroll" role="region" aria-label={label} tabIndex={0}><table className="kp-table"><caption>{label}</caption><thead><tr>{headers.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+}
+function usePlanningMutation() {
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const busy = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {alive.current = true; return () => {alive.current = false;};}, []);
+  const run = async (action: () => Promise<PlanningEntry>, onSaved: (entry: PlanningEntry) => void) => {
+    if (busy.current) return;
+    busy.current = true; setSaving(true); setError('');
+    try {const saved = await action(); if (alive.current) onSaved(saved);}
+    catch (e) {if (alive.current) setError(e instanceof Error ? e.message : 'Chưa thực hiện được. Thử lại.');}
+    finally {busy.current = false; if (alive.current) setSaving(false);}
+  };
+  return {error, setError, saving, busy, run};
+}
 function PlanningForm({
   activity,
   entry,
@@ -29,23 +48,16 @@ function PlanningForm({
   onSaved: (entry: PlanningEntry) => void;
 }) {
   const today = bangkokCalendarDate(new Date());
-  const [day, setDay] = useState(entry?.scheduled_on ?? (today >= period.start && today <= period.end ? today : period.start));
+  const initialDay = entry?.scheduled_on ?? (today >= period.start && today <= period.end ? today : period.start);
+  const [day, setDay] = useState(initialDay);
   const [stage, setStage] = useState<PlanningStage>(entry?.stage ?? 'vmp');
   const [objective, setObjective] = useState(entry?.objective ?? '');
   const ownerId = activity._raw?.owner_person_id;
-  const [assignee, setAssignee] = useState(entry?.assignee_id ?? (snapshot.people.some(p => p.id === ownerId) ? String(ownerId) : ''));
+  const initialAssignee = entry?.assignee_id ?? (snapshot.people.some(p => p.id === ownerId) ? String(ownerId) : '');
+  const [assignee, setAssignee] = useState(initialAssignee);
   const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const busy = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
-    };
-  }, []);
-  const dirty = objective !== (entry?.objective ?? '') || reason !== '' || day !== (entry?.scheduled_on ?? (today >= period.start && today <= period.end ? today : period.start)) || stage !== (entry?.stage ?? 'vmp') || assignee !== (entry?.assignee_id ?? (snapshot.people.some(p => p.id === ownerId) ? String(ownerId) : ''));
+  const {error, setError, saving, busy, run} = usePlanningMutation();
+  const dirty = objective !== (entry?.objective ?? '') || reason !== '' || day !== initialDay || stage !== (entry?.stage ?? 'vmp') || assignee !== initialAssignee;
   useRegisterDirtyState('work-planning-form', dirty);
   const close = () => {
     if (!busy.current) onClose();
@@ -57,11 +69,7 @@ function PlanningForm({
       setError('Điền đủ mục tiêu, người thực hiện, ngày trong kỳ và lý do.');
       return;
     }
-    busy.current = true;
-    setSaving(true);
-    setError('');
-    try {
-      const saved = await saveWorkPlan({
+    await run(() => saveWorkPlan({
         planItemId: activity.id,
         kind: period.kind,
         anchor,
@@ -71,27 +79,20 @@ function PlanningForm({
         assigneeId: assignee,
         expectedVersion: entry?.version ?? 0,
         reason
-      });
-      if (alive.current) onSaved(saved);
-    } catch (e) {
-      if (alive.current) setError(e instanceof Error ? e.message : 'Chưa lưu được kế hoạch. Thử lại.');
-    } finally {
-      busy.current = false;
-      if (alive.current) setSaving(false);
-    }
+    }), onSaved);
   };
   return <ViewportDialog open title={entry?.cancelled_at ? 'Đưa lại vào kế hoạch VMP' : entry ? 'Sửa kế hoạch VMP' : 'Lập kế hoạch VMP'} icon={CalendarDays} maxWidth={620} dismissDisabled={saving} onRequestClose={close} footer={<><button type="button" className="kp-button" disabled={saving} onClick={close}>Hủy</button><button type="submit" form="planning-form" className="kp-button kp-primary" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu kế hoạch'}</button></>}>
   <form id="planning-form" className="kp-form" onSubmit={submit}>
    <p><strong>{activity.id}</strong><br />{title(activity)}<br />Hạn VMP gốc: {dateLabel(vmpDeadlineDate(activity))}</p>
-   <p className="kp-muted">{period.kind === 'month' ? 'Tháng' : 'Tuần'}: {dateLabel(period.start)} – {dateLabel(period.end)}. Mục tiêu chung: hoàn thành VMP.</p>
+   <p className="kp-muted">{period.kind === 'month' ? 'Tháng' : 'Tuần'}: {dateLabel(period.start)} – {dateLabel(period.end)}.</p>
    <fieldset disabled={saving}>
     <label htmlFor="planning-stage">Kết quả VMP cần đạt</label><select id="planning-stage" value={stage} onChange={e => setStage(e.target.value as PlanningStage)}>{Object.entries(STAGE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
-    <label htmlFor="planning-objective">Mục tiêu cụ thể</label><textarea id="planning-objective" data-dialog-focus required maxLength={2000} rows={3} value={objective} onChange={e => setObjective(e.target.value)} placeholder="Ví dụ: hoàn tất báo cáo PQ, xử lý các nội dung còn thiếu để chốt VMP" />
+    <label htmlFor="planning-objective">Mục tiêu cụ thể</label><textarea id="planning-objective" data-dialog-focus required maxLength={2000} rows={3} value={objective} onChange={e => setObjective(e.target.value)} placeholder="Ví dụ: hoàn tất báo cáo PQ để chốt VMP" />
     <label htmlFor="planning-assignee">Người thực hiện công việc</label><select id="planning-assignee" required value={assignee} onChange={e => setAssignee(e.target.value)}><option value="">Chọn người thực hiện</option>{entry && !snapshot.people.some(p => p.id === entry.assignee_id) && <option value={entry.assignee_id} disabled>{entry.assignee_name} (không còn hoạt động)</option>}{snapshot.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
     <small>Người thực hiện cần có quyền xem hạng mục. Phụ trách VMP gốc: {activity.owner || 'Chưa phân công'}.</small>
     <label htmlFor="planning-day">Ngày dự kiến xong công việc</label><input id="planning-day" aria-describedby="planning-day-help" type="date" required min={period.start} max={period.end} value={day} onChange={e => setDay(e.target.value)} />
-    <small id="planning-day-help">Ngày dự kiến xong việc trong kỳ đã chọn, dùng để theo dõi trễ lịch. Hạn VMP gốc giữ nguyên.</small>
-    {vmpDeadlineDate(activity) && day > vmpDeadlineDate(activity)! && <p className="kp-warning">Ngày xử lý sau hạn VMP gốc. Hạng mục vẫn được theo dõi là trễ hạn cho tới khi hoàn thành.</p>}
+    <small id="planning-day-help">Ngày dự kiến xong việc trong kỳ, dùng theo dõi trễ lịch; giữ nguyên hạn VMP.</small>
+    {vmpDeadlineDate(activity) && day > vmpDeadlineDate(activity)! && <p className="kp-warning">Ngày xử lý sau hạn VMP gốc; vẫn theo dõi quá hạn đến khi hoàn thành.</p>}
     <label htmlFor="planning-reason">Lý do lập / điều chỉnh kế hoạch</label><input id="planning-reason" required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} />
    </fieldset>
    {error && <p role="alert" className="kp-error">{error}</p>}
@@ -102,23 +103,16 @@ function CancelPlanningForm({activity, entry, onClose, onRemoved}: {
   activity: Activity; entry: PlanningEntry; onClose: () => void; onRemoved: (entry: PlanningEntry) => void;
 }) {
   const [reason, setReason] = useState('');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const busy = useRef(false);
-  const alive = useRef(true);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const {error, setError, saving, busy, run} = usePlanningMutation();
   useRegisterDirtyState('work-planning-cancel', reason !== '');
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy.current) return;
     if (!reason.trim()) {setError('Nhập lý do bỏ công việc khỏi kế hoạch.'); return;}
-    busy.current = true; setSaving(true); setError('');
-    try { const saved = await cancelWorkPlan(entry, reason); if (alive.current) onRemoved(saved); }
-    catch (e) { if (alive.current) setError(e instanceof Error ? e.message : 'Chưa bỏ được công việc. Thử lại.'); }
-    finally { busy.current = false; if (alive.current) setSaving(false); }
+    await run(() => cancelWorkPlan(entry, reason), onRemoved);
   };
   return <ViewportDialog open title="Bỏ công việc khỏi kế hoạch" icon={CalendarDays} maxWidth={540} dismissDisabled={saving} onRequestClose={() => {if (!busy.current) onClose();}} footer={<><button type="button" className="kp-button" disabled={saving} onClick={onClose}>Giữ công việc</button><button type="submit" form="planning-cancel-form" className="kp-button kp-primary" disabled={saving}>{saving ? 'Đang bỏ…' : 'Xác nhận bỏ'}</button></>}>
-    <form id="planning-cancel-form" className="kp-form" onSubmit={submit}><p><strong>{activity.id}</strong><br />{title(activity)}<br />{entry.objective}</p><p>Chỉ bỏ lịch xử lý trong {entry.period_kind === 'week' ? 'tuần' : 'tháng'} {dateLabel(entry.period_start)}. Tiến độ báo cáo, hạn và hồ sơ VMP giữ nguyên. Lịch sử được lưu; có thể đưa công việc vào lại.</p><fieldset disabled={saving}><label htmlFor="planning-cancel-reason">Lý do bỏ khỏi kế hoạch</label><textarea id="planning-cancel-reason" data-dialog-focus required maxLength={1000} rows={3} value={reason} onChange={e => setReason(e.target.value)} /></fieldset>{error && <p role="alert" className="kp-error">{error}</p>}</form>
+    <form id="planning-cancel-form" className="kp-form" onSubmit={submit}><p><strong>{activity.id}</strong><br />{title(activity)}<br />{entry.objective}</p><p>Chỉ bỏ lịch xử lý trong {entry.period_kind === 'week' ? 'tuần' : 'tháng'} {dateLabel(entry.period_start)}. Giữ nguyên tiến độ, hạn và hồ sơ VMP. Lưu lịch sử và cho phép đưa việc vào lại.</p><fieldset disabled={saving}><label htmlFor="planning-cancel-reason">Lý do bỏ khỏi kế hoạch</label><textarea id="planning-cancel-reason" data-dialog-focus required maxLength={1000} rows={3} value={reason} onChange={e => setReason(e.target.value)} /></fieldset>{error && <p role="alert" className="kp-error">{error}</p>}</form>
   </ViewportDialog>;
 }
 export default function PlanningPage({
@@ -190,6 +184,7 @@ export default function PlanningPage({
   const previousBoard = useMemo(() => snapshot && previousPeriod
     ? buildPlanningBoard(snapshot.activities, snapshot.previousEntries ?? [], previousPeriod, today) : null,
     [snapshot, previousPeriod, today]);
+  const monthPlans = board?.monthEntries.filter(p => matches(p.activity, p.entry)) ?? [];
   const previousPlans = previousBoard?.planned.filter(p => matches(p.activity, p.entry)) ?? [];
   const groups = useMemo(() => [...new Set(snapshot?.activities.map(planningGroup) ?? [])].sort((a,b) => a.localeCompare(b,'vi')), [snapshot]);
   const cancelled = board?.cancelled.filter(p => matches(p.activity, p.entry)) ?? [];
@@ -229,23 +224,23 @@ export default function PlanningPage({
     })}>Mở tiến độ VMP</button> : null;
   }
   function planTable(items: PlannedActivity[], label: string, mode: 'current' | 'month' | 'previous' | 'cancelled' = 'current') {
-    return <div className="kp-table-scroll" role="region" aria-label={label} tabIndex={0}><table className="kp-table"><caption>{label}</caption><thead><tr>{['Nhóm việc', 'Công việc / mục tiêu', 'Người thực hiện', 'Ngày dự kiến / hạn VMP', 'Tiến độ đã lưu', 'Thao tác'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{items.map(p => <tr key={p.entry.id}>
+    return <PlanningTable label={label} headers={['Nhóm việc', 'Công việc / mục tiêu', 'Người thực hiện', 'Ngày dự kiến / hạn VMP', 'Tiến độ đã lưu', 'Thao tác']}>{items.map(p => <tr key={p.entry.id}>
       <td>{planningGroup(p.activity)}</td><td>{workCell(p.activity)}<p className="kp-objective">{p.entry.objective}</p><small>{STAGE_LABELS[p.entry.stage]}</small></td>
       <td><strong>{p.entry.assignee_name}</strong><p className="kp-muted">Phụ trách VMP: {p.activity.owner || 'Chưa phân công'}{p.activity.support ? ` · Hỗ trợ: ${p.activity.support}` : ''}</p></td>
       <td><strong>{dateLabel(p.entry.scheduled_on)}</strong><p className="kp-muted">Hạn VMP: {deadlineCell(p.activity)}</p></td>
       <td>{p.entry.cancelled_at && <span className="kp-badge">Đã bỏ khỏi kế hoạch</span>}<span className={`kp-badge ${p.stageDone ? 'kp-done' : ''}`}>{p.stageDone ? 'Đã đạt mục tiêu công việc' : 'Chưa đạt mục tiêu công việc'}</span>{completion(p.activity)}{!p.entry.cancelled_at && !p.stageDone && p.entry.scheduled_on < today && <span className="kp-badge kp-late">Trễ lịch xử lý</span>}</td>
       <td><div className="kp-actions">{editable && mode === 'current' && <button type="button" data-edit-plan className="kp-button" onClick={() => setEditing({activity: p.activity, entry: p.entry})}>Sửa kế hoạch</button>}{editable && mode === 'current' && <button type="button" data-cancel-plan className="kp-button" onClick={() => setRemoving({activity: p.activity, entry: p.entry})}>Bỏ khỏi kế hoạch</button>}{editable && mode === 'cancelled' && <button type="button" data-restore-plan className="kp-button" onClick={() => newPlan(p.activity)}>Đưa lại vào kế hoạch</button>}{editable && mode === 'month' && <button type="button" className="kp-button" onClick={() => newPlan(p.activity)}>Chia việc vào tuần</button>}{progress(p.activity)}</div></td>
-    </tr>)}</tbody></table></div>;
+    </tr>)}</PlanningTable>;
   }
-  function candidates(items: Activity[], empty: string, label: string) {
-    return items.length ? <div className="kp-table-scroll" role="region" aria-label={label} tabIndex={0}><table className="kp-table"><caption>{label}</caption><thead><tr>{['Nhóm việc', 'Công việc', 'Phụ trách / hỗ trợ', 'Hạn VMP', 'Nội dung cần rà soát', 'Thao tác'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{items.map(a => <tr key={a.id} data-planning-item={a.id}>
+  function candidates(items: Activity[], label: string) {
+    return items.length ? <PlanningTable label={label} headers={['Nhóm việc', 'Công việc', 'Phụ trách / hỗ trợ', 'Hạn VMP', 'Nội dung cần rà soát', 'Thao tác']}>{items.map(a => <tr key={a.id} data-planning-item={a.id}>
       <td>{planningGroup(a)}</td><td>{workCell(a)}</td><td><strong>{a.owner || 'Chưa phân công'}</strong>{a.support && <p>Hỗ trợ: {a.support}</p>}</td><td>{deadlineCell(a)}</td>
       <td><p>Còn cần làm: {(Object.keys(STAGE_LABELS) as PlanningStage[]).filter(s => !planningStageDone(a, s)).map(s => STAGE_LABELS[s]).join(' → ') || 'Kiểm tra tiến độ VMP'}</p>{snapshot?.entries.filter(e => !e.cancelled_at && e.plan_item_id === a.id && e.scheduled_on < period.start && !planningStageDone(a, e.stage)).slice(-2).map(e => <p key={e.id} className="kp-warning">Mục tiêu kỳ trước chưa đạt ({dateLabel(e.scheduled_on)}): {e.objective} · {e.assignee_name}</p>)}{board?.planned.some(p => p.activity.id === a.id) && <span className="kp-badge">Đã có lịch xử lý trong kỳ</span>}</td>
       <td><div className="kp-actions">{editable && <button type="button" data-add-plan className="kp-button kp-primary" onClick={() => newPlan(a)}><Plus size={16} aria-hidden="true" /> {board?.planned.some(p => p.activity.id === a.id) ? 'Điều chỉnh kế hoạch' : 'Đưa vào kế hoạch'}</button>}{progress(a)}</div></td>
-    </tr>)}</tbody></table></div> : <p className="kp-empty">{empty}</p>;
+    </tr>)}</PlanningTable> : noWork;
   }
   return <section className="kp-page" data-planning-page>
-  <header className="kp-heading"><div><p className="kp-eyebrow">CÙNG HƯỚNG ĐẾN HOÀN THÀNH VMP</p><h2><Target aria-hidden="true" size={25} /> Kế hoạch VMP</h2><p>Chọn việc cần hoàn tất, giao người thực hiện và giữ việc tồn trong tầm nhìn.</p></div><button type="button" className="kp-button" disabled={!snapshot && !error} onClick={() => setReload(n => n + 1)}><RefreshCw size={16} aria-hidden="true" /> Cập nhật</button></header>
+  <header className="kp-heading"><div><h2><Target aria-hidden="true" size={25} /> Kế hoạch VMP</h2><p>Lập kế hoạch và theo dõi hoàn thành VMP.</p></div><button type="button" className="kp-button" disabled={!snapshot && !error} onClick={() => setReload(n => n + 1)}><RefreshCw size={16} aria-hidden="true" /> Cập nhật</button></header>
   <div className="kp-toolbar"><div className="kp-segment"><button type="button" aria-pressed={kind === 'month' && tab === 'plan'} onClick={() => {
           setKind('month');
           setTab('plan');
@@ -264,30 +259,30 @@ export default function PlanningPage({
         }} /></label>}
 
   </div>
-  {kind === 'week' && <p id="planning-send-help" className="kp-muted">Thứ Bảy gửi trước cho tuần làm việc thứ Hai–Chủ nhật kế tiếp. Từ thứ Bảy, mặc định mở tuần kế tiếp; có thể chọn thứ Bảy khác để xem kế hoạch tương ứng.</p>}
+  {kind === 'week' && <p id="planning-send-help" className="kp-muted">Thứ Bảy gửi trước cho tuần thứ Hai–Chủ nhật kế tiếp. Chọn thứ Bảy khác để đổi tuần xem.</p>}
   {kind === 'week' && sendError && <p role="alert" className="kp-error">{sendError}</p>}
-  <p className="kp-scope">{kind === 'week' && <>Ngày gửi dự kiến {dateLabel(sendDate)} · </>}Kỳ làm việc {dateLabel(period.start)} – {dateLabel(period.end)} · Dữ liệu trong phạm vi được cấp, gồm việc tồn các năm trước. Bộ lọc tháng/năm tại đây dùng riêng cho kế hoạch.</p>
+  <p className="kp-scope">{kind === 'week' && <>Ngày gửi dự kiến {dateLabel(sendDate)} · </>}Kỳ làm việc {dateLabel(period.start)} – {dateLabel(period.end)}</p>
   {!snapshot && !error && <p role="status" className="kp-empty">Đang tải kế hoạch và việc tồn VMP…</p>}
   {error && <div role="alert" className="kp-error">Không tải được kế hoạch. {error} <button className="kp-button" onClick={() => setReload(n => n + 1)}>Thử lại</button></div>}
   {notice && <p role="status" className="kp-success">{notice}</p>}
   {snapshot && board && <>
    <div className="kp-stats"><div><strong>{board.planned.length}</strong><span>Việc đã lên lịch trong kỳ</span></div><div><strong>{board.planned.filter(p => p.stageDone).length}/{board.planned.length}</strong><span>Mục tiêu công việc đã đạt</span></div><div><strong>{board.planned.filter(p => isVmpComplete(p.activity)).length}/{board.planned.length}</strong><span>Hạng mục trong kế hoạch đã xong VMP</span></div><button type="button" onClick={() => setTab('backlog')}><strong>{board.backlog.length}</strong><span>Việc tồn cần rà soát</span></button></div>
    <div className="kp-filters"><label>Nhóm việc<select aria-label="Lọc nhóm việc" value={group} onChange={e => setGroup(e.target.value)}><option value="">Tất cả nhóm việc</option>{groups.map(g => <option key={g} value={g}>{g}</option>)}</select></label><label>Người thực hiện<select aria-label="Lọc người thực hiện" value={person} onChange={e => setPerson(e.target.value)}><option value="">Tất cả trong phạm vi</option>{allPeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><label>Công việc<input type="search" aria-label="Tìm công việc" placeholder="Mã, tên công việc, mục tiêu…" value={search} onChange={e => setSearch(e.target.value)} /></label><button type="button" className="kp-button" disabled={!group && !person && !search} onClick={() => {setGroup('');setPerson('');setSearch('');}}>Xóa bộ lọc</button></div>
-   {person && <p className="kp-muted">Kế hoạch lọc theo người được giao việc; danh sách cần lập lọc theo phụ trách / hỗ trợ VMP.</p>}
-   {kind === 'week' && previousPeriod && <section className="kp-section" data-previous-week><h3>Kết quả tuần trước <span>{previousPlans.length}/{previousBoard?.planned.length ?? 0}</span></h3><p className="kp-muted">Tuần {dateLabel(previousPeriod.start)} – {dateLabel(previousPeriod.end)}. Đối chiếu tiến độ VMP và báo cáo hiện tại đã lưu; không phải ảnh chụp trạng thái tại cuối tuần.</p><p className="kp-result" role="status">Theo bộ lọc: {previousPlans.filter(p => p.stageDone).length}/{previousPlans.length} mục tiêu đã đạt · {previousPlans.filter(p => planningStageDone(p.activity, 'report')).length}/{previousPlans.length} báo cáo đã hoàn thành · {previousPlans.filter(p => isVmpComplete(p.activity)).length}/{previousPlans.length} VMP đã hoàn thành.</p>{previousPlans.length ? planTable(previousPlans, 'Kết quả tuần trước', 'previous') : <p className="kp-empty">Không có kế hoạch tuần trước theo phạm vi và bộ lọc hiện tại.</p>}</section>}
+   {person && <p className="kp-muted">Kế hoạch lọc người được giao; việc cần lập lọc phụ trách/hỗ trợ VMP.</p>}
+   {kind === 'week' && previousPeriod && <section className="kp-section" data-previous-week><h3>Kết quả tuần trước <span>{previousPlans.length}/{previousBoard?.planned.length ?? 0}</span></h3><p className="kp-muted">Tuần {dateLabel(previousPeriod.start)} – {dateLabel(previousPeriod.end)}. Tiến độ VMP/báo cáo hiện tại đã lưu, không phải trạng thái chốt cuối tuần.</p><p className="kp-result" role="status">Theo bộ lọc: {previousPlans.filter(p => p.stageDone).length}/{previousPlans.length} mục tiêu đã đạt · {previousPlans.filter(p => planningStageDone(p.activity, 'report')).length}/{previousPlans.length} báo cáo đã hoàn thành · {previousPlans.filter(p => isVmpComplete(p.activity)).length}/{previousPlans.length} VMP đã hoàn thành.</p>{previousPlans.length ? planTable(previousPlans, 'Kết quả tuần trước', 'previous') : noWork}</section>}
    {tab === 'plan' ? <>
-    <section className="kp-section" data-saved-plans><h3>{kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần'} <span>{planned.length}/{board.planned.length}</span></h3><p className="kp-muted">Mục tiêu được đối chiếu với tiến độ VMP đã lưu. Sau khi cập nhật hồ sơ, bấm Cập nhật để xem kết quả.</p>{planned.length ? planTable(planned, kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần') : <p className="kp-empty">Chưa có công việc được lập cho kỳ này. Chọn hạng mục đến hạn hoặc việc tồn bên dưới để lên kế hoạch.</p>}</section>
-    {cancelled.length > 0 && <details className="kp-section" data-cancelled-plans><summary>Việc đã bỏ khỏi kế hoạch ({cancelled.length}/{board.cancelled.length})</summary><p className="kp-muted">Giữ lịch sử các việc bỏ khỏi kỳ này. Có thể điều chỉnh rồi đưa lại vào kế hoạch.</p>{planTable(cancelled, 'Việc đã bỏ khỏi kế hoạch', 'cancelled')}</details>}
-    {kind === 'week' && <section className="kp-section" data-month-plans><h3>Kế hoạch tháng liên quan <span>{board.monthEntries.filter(p => matches(p.activity, p.entry)).length}/{board.monthEntries.length}</span></h3><p className="kp-muted">Dùng mục tiêu tháng để chia việc tuần; tuần giao tháng hiển thị mục tiêu của cả hai tháng.</p>{board.monthEntries.filter(p => matches(p.activity, p.entry)).length ? planTable(board.monthEntries.filter(p => matches(p.activity, p.entry)), 'Kế hoạch tháng liên quan', 'month') : <p className="kp-empty">Chưa có kế hoạch tháng liên quan.</p>}</section>}
-    <section className="kp-section"><h3>Hạng mục VMP đến hạn trong kỳ <span>{upcoming.length}/{board.upcoming.length}</span></h3>{candidates(upcoming, 'Không có hạng mục đến hạn trong kỳ theo bộ lọc hiện tại.', 'Hạng mục VMP đến hạn')}</section>
+    <section className="kp-section" data-saved-plans><h3>{kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần'} <span>{planned.length}/{board.planned.length}</span></h3>{planned.length ? planTable(planned, kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần') : noWork}</section>
+    {cancelled.length > 0 && <details className="kp-section" data-cancelled-plans><summary>Việc đã bỏ khỏi kế hoạch ({cancelled.length}/{board.cancelled.length})</summary>{planTable(cancelled, 'Việc đã bỏ khỏi kế hoạch', 'cancelled')}</details>}
+    {kind === 'week' && <section className="kp-section" data-month-plans><h3>Kế hoạch tháng liên quan <span>{monthPlans.length}/{board.monthEntries.length}</span></h3>{monthPlans.length ? planTable(monthPlans, 'Kế hoạch tháng liên quan', 'month') : noWork}</section>}
+    <section className="kp-section"><h3>Hạng mục VMP đến hạn trong kỳ <span>{upcoming.length}/{board.upcoming.length}</span></h3>{candidates(upcoming, 'Hạng mục VMP đến hạn')}</section>
    </> : null}
-   <section className="kp-section kp-backlog"><h3><AlertTriangle size={19} aria-hidden="true" /> Việc tồn VMP cần đưa về kế hoạch <span>{backlog.length}/{board.backlog.length}</span></h3><p className="kp-muted">Gồm hạng mục chưa xong từ năm trước, có hạn trước kỳ đang chọn hoặc chưa có hạn. Việc đã được lên lịch vẫn ở đây đến khi VMP hoàn thành.</p>{candidates(backlog, 'Không có việc tồn trong phạm vi và bộ lọc hiện tại.', 'Việc tồn cần rà soát')}</section>
-   <details className="kp-section" data-other-items open={q ? true : undefined}><summary>Chọn hạng mục VMP khác để lập kế hoạch sớm ({other.length}/{board.other.length})</summary><p className="kp-muted">Có thể lên lịch đề cương, thẩm định hoặc báo cáo trước kỳ đến hạn VMP.</p>{candidates(other, 'Không có hạng mục khác theo bộ lọc hiện tại.', 'Hạng mục lập kế hoạch sớm')}</details>
-   {!editable && <p className="kp-muted">Bạn đang xem kế hoạch. Quản trị viên hoặc quản lý QA lập và điều phối công việc.</p>}
+   <section className="kp-section kp-backlog"><h3><AlertTriangle size={19} aria-hidden="true" /> Việc tồn VMP cần đưa về kế hoạch <span>{backlog.length}/{board.backlog.length}</span></h3><p className="kp-muted">Việc chưa xong từ năm trước, quá hạn hoặc chưa có hạn; vẫn theo dõi đến khi VMP hoàn thành.</p>{candidates(backlog, 'Việc tồn cần rà soát')}</section>
+   <details className="kp-section" data-other-items open={q ? true : undefined}><summary>Chọn hạng mục VMP khác để lập kế hoạch sớm ({other.length}/{board.other.length})</summary>{candidates(other, 'Hạng mục lập kế hoạch sớm')}</details>
+   {!editable && <p className="kp-muted">Quyền xem; quản trị viên/quản lý QA điều phối.</p>}
   </>}
   {removing && snapshot && editable && <CancelPlanningForm activity={removing.activity} entry={removing.entry} onClose={() => setRemoving(null)} onRemoved={entry => {
     setState(current => current.snapshot ? {...current, snapshot: {...current.snapshot, entries: current.snapshot.entries.map(e => e.id === entry.id ? entry : e)}} : current);
-    setRemoving(null); setNotice('Đã bỏ công việc khỏi kế hoạch kỳ này. Có thể đưa lại từ mục Việc đã bỏ khỏi kế hoạch.');
+    setRemoving(null); setNotice('Đã bỏ khỏi kế hoạch. Có thể đưa lại từ mục Việc đã bỏ khỏi kế hoạch.');
   }} />}
   {editing && snapshot && editable && <PlanningForm activity={editing.activity} entry={editing.entry} period={period} anchor={anchor} snapshot={snapshot} onClose={() => setEditing(null)} onSaved={entry => {
       setState(current => current.snapshot ? {

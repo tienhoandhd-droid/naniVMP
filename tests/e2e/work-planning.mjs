@@ -163,7 +163,7 @@ try{
  assert.equal(await p.$$eval('[data-cancelled-plans] tbody tr',es=>es.length),1,'removed work stays in archive');
  await p.reload({waitUntil:'networkidle0'});await p.waitForSelector('[data-saved-plans]');await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-cancelled-plans]');
  await p.$eval('[data-cancelled-plans]',e=>e.open=true);await p.click('[data-cancelled-plans] [data-restore-plan]');
- await p.waitForSelector('#planning-reason');await p.type('#planning-reason','Đưa lại công việc đúng');await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-reason',{hidden:true});
+ await p.waitForSelector('#planning-reason');await p.waitForFunction(()=>document.activeElement?.id==='planning-objective');await p.type('#planning-reason','Đưa lại công việc đúng');await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-reason',{hidden:true});
  assert.equal(entries.find(e=>e.period_kind==='week').version,3,'restore uses cancellation version');
  assert.equal(entries.find(e=>e.period_kind==='week').cancelled_at,null,'restored on same row');
  assert.equal(await p.$$eval('[data-saved-plans] tbody tr',es=>es.length),1);
@@ -173,7 +173,7 @@ try{
  await p.click('[data-other-items] [data-planning-item="NEW/2026-PQ"] [data-add-plan]');
  await p.waitForSelector('#planning-objective');assert.match(await p.$eval('[role=dialog]',e=>e.textContent),/Mục tiêu tháng này/);await click(p,'Hủy');
 
- await p.click('[data-saved-plans] [data-edit-plan]');await p.waitForSelector('#planning-objective');conflict=true;
+ await p.click('[data-saved-plans] [data-edit-plan]');await p.waitForSelector('#planning-objective');await p.waitForFunction(()=>document.activeElement?.id==='planning-objective');conflict=true;
  await p.type('#planning-reason','Xung đột thử nghiệm');await click(p,'Lưu kế hoạch');await p.waitForFunction(()=>document.body.textContent.includes('Kế hoạch đã thay đổi'));
  assert.ok(await p.$('#planning-objective'),'conflict retains form');conflict=false;await click(p,'Hủy');
  await p.setViewport({width:375,height:812});
@@ -187,4 +187,4 @@ try{
  failRead=true;const er=await open();await er.p.waitForFunction(()=>document.body.textContent.includes('Không tải được kế hoạch'));assert.equal(await er.p.$$eval('[data-add-plan]',e=>e.length),0,'error does not show stale tasks');await er.p.close();
  console.log('PASS planning browser month/week/backlog/save/reload/error/conflict/readonly/mobile (synthetic auth + API fixture)');
  }
-}catch(e){for(const p of await browser.pages()){console.error((await p.evaluate(()=>document.body.innerText)).slice(-8000));}throw e;}finally{await browser.close();}
+}catch(e){for(const p of await browser.pages()){console.error('FORM_STATE',JSON.stringify(await p.evaluate(()=>({active:document.activeElement?.id,fields:[...document.querySelectorAll('form input,form textarea,form select')].map(e=>({id:e.id,valueLength:e.value.length,valid:e.validity.valid}))}))));console.error((await p.evaluate(()=>document.body.innerText)).slice(-8000));}throw e;}finally{await browser.close();}
