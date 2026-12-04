@@ -177,3 +177,43 @@ test('previous-week lower limit never requests an unsupported server anchor', ()
     kind:'week', start:'1999-12-27', end:'2000-01-02',
   });
 });
+
+test('Saturday send date targets the following Monday–Sunday without changing work-week keys', () => {
+  for (const [today, send, start, end] of [
+    ['2026-12-04','2026-11-28','2026-11-30','2026-12-06'],
+    ['2026-12-05','2026-12-05','2026-12-07','2026-12-13'],
+    ['2026-12-06','2026-12-05','2026-12-07','2026-12-13'],
+    ['2026-12-07','2026-12-05','2026-12-07','2026-12-13'],
+    ['2026-12-26','2026-12-26','2026-12-28','2027-01-03'],
+    ['2028-02-26','2028-02-26','2028-02-28','2028-03-05'],
+  ]) {
+    assert.equal(call('defaultPlanningSendDate',today),send);
+    assert.deepEqual(call('planningWeekFromSendDate',send),{kind:'week',start,end});
+  }
+  assert.throws(()=>call('planningWeekFromSendDate','2026-12-04'));
+  assert.throws(()=>call('planningWeekFromSendDate','2026-02-30'));
+  assert.throws(()=>call('planningWeekFromSendDate','2201-01-03'));
+});
+
+test('cancelled plans leave active counts and carryover, remain restorable in their own period', () => {
+  const a=activity('future',{dlVmp:'2027-02-01'});
+  const cancelled=entry('future',{cancelled_at:'2026-12-03T06:00:00Z',version:2});
+  const previous=entry('future',{id:'older',period_start:'2026-11-01',scheduled_on:'2026-11-12',cancelled_at:'2026-11-13T00:00:00Z'});
+  const result=board([a],[cancelled,previous]);
+  assert.equal(result.planned.length,0);
+  assert.equal(result.backlog.length,0);
+  assert.equal(result.cancelled.length,1);
+  assert.equal(result.cancelled[0].entry.version,2);
+  assert.equal(result.other.length,1);
+  const restored=board([a],[{...cancelled,cancelled_at:null,version:3}]);
+  assert.equal(restored.planned.length,1);
+  assert.equal(restored.cancelled.length,0);
+  assert.equal(board([a],[previous],{kind:'month',start:'2026-11-01',end:'2026-11-30'}).planned.length,0);
+});
+
+
+test('Saturday send selection preserves the earliest supported work-week key', () => {
+  assert.deepEqual(call('planningWeekFromSendDate','1999-12-25'),{kind:'week',start:'1999-12-27',end:'2000-01-02'});
+  assert.throws(()=>call('planningWeekFromSendDate','1999-12-18'));
+  assert.equal(call('defaultPlanningSendDate','2200-12-31'),'2200-12-27');
+});

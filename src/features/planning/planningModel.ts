@@ -20,6 +20,8 @@ export interface PlanningEntry {
   assignee_id: string;
   assignee_name: string;
   version: number;
+  cancelled_at?: string | null;
+  cancelled_by?: string | null;
 }
 export interface PlanningSnapshot {
   activities: Activity[];
@@ -35,6 +37,7 @@ export interface PlannedActivity {
 }
 export interface PlanningBoard {
   planned: PlannedActivity[];
+  cancelled: PlannedActivity[];
   backlog: Activity[];
   upcoming: Activity[];
   other: Activity[];
@@ -122,11 +125,13 @@ export function buildPlanningBoard(
   }
   const planOrder = (a: PlannedActivity, b: PlannedActivity): number =>
     a.entry.scheduled_on.localeCompare(b.entry.scheduled_on) || a.activity.id.localeCompare(b.activity.id);
-  const planned = joined.filter(({ entry }) => entry.period_kind === period.kind && entry.period_start === period.start).sort(planOrder);
-  const monthEntries = period.kind === "week" ? joined.filter(({ entry }) =>
+  const active = joined.filter(p => !p.entry.cancelled_at);
+  const cancelled = joined.filter(({ entry }) => entry.cancelled_at && entry.period_kind === period.kind && entry.period_start === period.start).sort(planOrder);
+  const planned = active.filter(({ entry }) => entry.period_kind === period.kind && entry.period_start === period.start).sort(planOrder);
+  const monthEntries = period.kind === "week" ? active.filter(({ entry }) =>
     entry.period_kind === "month" && entry.period_start.slice(0, 7) >= period.start.slice(0, 7)
       && entry.period_start.slice(0, 7) <= period.end.slice(0, 7)).sort(planOrder) : [];
-  const unfinishedEarlier = new Set(joined
+  const unfinishedEarlier = new Set(active
     .filter(({ entry, stageDone }) => entry.scheduled_on < period.start && !stageDone)
     .map(({ activity }) => activity.id));
   const backlog: Activity[] = [];
@@ -147,7 +152,7 @@ export function buildPlanningBoard(
       other.push(activity);
     }
   }
-  return { planned, backlog: backlog.sort(activityOrder), upcoming: upcoming.sort(activityOrder), other: other.sort(activityOrder), monthEntries };
+  return { planned, cancelled, backlog: backlog.sort(activityOrder), upcoming: upcoming.sort(activityOrder), other: other.sort(activityOrder), monthEntries };
 }
 
 export function planningGroup(activity: Activity): string {
@@ -169,4 +174,27 @@ export function previousPlanningWeek(period: PlanningPeriod): PlanningPeriod | n
   end.setUTCDate(end.getUTCDate() - 1);
   const anchor = dayString(end);
   return anchor < '2000-01-01' ? null : getPlanningPeriod('week', anchor);
+}
+
+
+/** Saturday is preparation/send day; stored work weeks remain Monday–Sunday. */
+export function planningWeekFromSendDate(sendDate: string): PlanningPeriod {
+  const valid = isoDay(sendDate);
+  if (!valid) throw new Error('Chọn ngày thứ Bảy gửi kế hoạch hợp lệ.');
+  const day = new Date(`${valid}T00:00:00Z`);
+  if (day.getUTCDay() !== 6) throw new Error('Ngày gửi kế hoạch phải là thứ Bảy.');
+  day.setUTCDate(day.getUTCDate() + 2);
+  const monday = dayString(day);
+  // The first supported work week starts in 1999 but contains 2000-01-01.
+  return getPlanningPeriod('week', monday >= '1999-12-27' && monday < '2000-01-01' ? '2000-01-01' : monday);
+}
+export function defaultPlanningSendDate(today: string): string {
+  const period = getPlanningPeriod('week', today);
+  const day = new Date(`${period.start}T00:00:00Z`);
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  day.setUTCDate(day.getUTCDate() + (weekday === 6 || weekday === 0 ? 5 : -2));
+  const send = dayString(day);
+  // At the upper supported year, retain the last selectable work week.
+  try { planningWeekFromSendDate(send); return send; }
+  catch { day.setUTCDate(day.getUTCDate() - 7); return dayString(day); }
 }

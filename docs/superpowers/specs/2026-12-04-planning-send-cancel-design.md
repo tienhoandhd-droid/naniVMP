@@ -1,0 +1,11 @@
+# Saturday preparation and reversible plan removal
+
+User clarified Saturday sends plans in advance for the following Monday–Sunday, not a Saturday–Friday work period. Earlier user asked to remove mistakenly scheduled work and understand date fields; continuation retains that scope.
+
+Weekly work periods and stored keys remain Monday–Sunday. On Saturday/Sunday, opening weekly planning defaults to the following Monday. Weekday default remains current week. Month and week keep separate selection state so a month selector never accidentally changes the weekly target. A visible “Tuần gửi kế hoạch” date represents Saturday sending; the derived Monday–Sunday work interval is displayed. Changing that Saturday date explicitly selects its following work week. Helper text distinguishes send date from each task's scheduled finish date. No automatic email or external messaging.
+
+Removal is a versioned, scoped soft cancellation with required reason. Add cancelled_at/by to planning only. Audit preserves before/after/reason. Current-period cancelled rows remain available in a collapsed “Việc đã bỏ khỏi kế hoạch” section and can be added again through the existing version-guarded save flow (required reason and assignee validation). No physical deletion, no VMP progress/deadline/assignment changes. Exclude cancelled plans from active counts, previous-week results and unresolved carryover.
+
+Reuse existing coordinator permissions and canonical readable-item scope. A new cancel RPC uses the same item-then-plan lock order as save, locks/compares expected version, and cannot bypass scope or active session. Save restores a cancelled row by clearing cancellation fields and incrementing its version, preventing duplicate keys and stale replay. Read returns cancelled rows only where already requested by its existing period predicates; earlier cancelled goals do not carry forward. Existing data is not reassigned or re-keyed.
+
+Production database changes require a separate new migration after local clone tests, independent security review and a concrete release package. Do not replay any historical migration. Web release authorization exists, but the new database operation will be presented for approval after preparation.

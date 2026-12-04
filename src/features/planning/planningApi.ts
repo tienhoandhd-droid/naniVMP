@@ -75,3 +75,15 @@ export async function saveWorkPlan(input: SaveWorkPlanInput): Promise<PlanningEn
   if (!entry?.id || !Number.isSafeInteger(entry.version)) throw new Error('Máy chủ chưa xác nhận bản lưu. Tải lại kế hoạch để kiểm tra trước khi lưu tiếp.');
   return entry;
 }
+
+export async function cancelWorkPlan(entry: PlanningEntry, reason: string): Promise<PlanningEntry> {
+  const data = await call('rpc_cancel_work_plan', {
+    p_plan_id: entry.id, p_expected_version: entry.version, p_reason: reason.trim(),
+  });
+  const saved = data.entry as PlanningEntry | undefined;
+  if (saved?.id !== entry.id || saved.plan_item_id !== entry.plan_item_id || !saved.cancelled_at
+    || !Number.isSafeInteger(saved.version) || saved.version < entry.version) {
+    throw new Error('Máy chủ chưa xác nhận bỏ công việc. Tải lại để kiểm tra.');
+  }
+  return saved;
+}
