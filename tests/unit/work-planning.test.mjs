@@ -143,3 +143,37 @@ test("carries unfinished earlier scheduled goals even when the VMP deadline rema
   assert.deepEqual(result.upcoming, []);
   assert.deepEqual(result.other?.map((a) => a.id), ["stage-done"]);
 });
+
+test('filters combine group, actual assignee and task search without mutating rows', () => {
+  const a = activity('A-01', {group:'  Hệ thống  ',name:'Nồi hấp',owner:'QA B',_raw:{owner_person_id:'person-2',support_person_id:'person-3'}});
+  const e = entry('A-01', {objective:'Hoàn tất báo cáo'});
+  const before = structuredClone(a);
+  assert.equal(call('planningGroup',a),'Hệ thống');
+  assert.equal(call('matchesPlanningFilters',a,{group:'Hệ thống',person:'person-1',search:' BÁO CÁO '},e),true);
+  assert.equal(call('matchesPlanningFilters',a,{group:'Khác',person:'person-1',search:''},e),false);
+  assert.equal(call('matchesPlanningFilters',a,{group:'',person:'person-2',search:''},e),false);
+  assert.equal(call('matchesPlanningFilters',a,{group:'',person:'person-3',search:'a-01'}),true);
+  assert.equal(call('matchesPlanningFilters',a,{group:'',person:'',search:'không tồn tại'}),false);
+  assert.equal(call('planningGroup',activity('none')),'Chưa phân nhóm');
+  assert.equal(call('matchesPlanningFilters',activity('none'),{group:'Chưa phân nhóm',person:'',search:''}),true);
+  assert.deepEqual(a,before);
+});
+
+test('previous week spans year boundary and retains completed planned work', () => {
+  const previous = call('previousPlanningWeek',getPeriod('2027-01-04'));
+  assert.deepEqual(previous,{kind:'week',start:'2026-12-28',end:'2027-01-03'});
+  const done = activity('done',{st:'done',actReport:'2027-01-02'});
+  const rows = board([done],[entry('done',{period_kind:'week',period_start:'2026-12-28',scheduled_on:'2027-01-02',stage:'report'})],previous).planned;
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].stageDone,true);
+  assert.equal(call('planningStageDone',done,'report'),true);
+});
+const getPeriod = anchor => call('getPlanningPeriod','week',anchor);
+
+
+test('previous-week lower limit never requests an unsupported server anchor', () => {
+  assert.equal(call('previousPlanningWeek', getPeriod('2000-01-01')), null);
+  assert.deepEqual(call('previousPlanningWeek', getPeriod('2000-01-03')), {
+    kind:'week', start:'1999-12-27', end:'2000-01-02',
+  });
+});

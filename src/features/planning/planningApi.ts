@@ -1,3 +1,5 @@
+import { fetchVmpDataFromSupabase } from '../../lib/supabaseData.ts';
+import { getPlanningPeriod, previousPlanningWeek } from './planningModel.ts';
 import { supabase } from '../../lib/supabaseClient.ts';
 import type { PlanningEntry, PlanningKind, PlanningSnapshot, PlanningStage } from './planningModel.ts';
 export interface SaveWorkPlanInput {
@@ -27,7 +29,7 @@ async function call(name: string, args: Record<string, unknown>): Promise<Record
   if (result.ok !== true) throw new Error(typeof result.error === 'string' ? result.error : 'Chưa thực hiện được. Thử tải lại kế hoạch.');
   return result;
 }
-export async function fetchWorkPlanning(kind: PlanningKind, anchor: string): Promise<PlanningSnapshot> {
+async function fetchPlanningPeriod(kind: PlanningKind, anchor: string): Promise<PlanningSnapshot> {
   const data = await call('rpc_get_work_planning', {
     p_kind: kind,
     p_anchor: anchor
@@ -36,6 +38,26 @@ export async function fetchWorkPlanning(kind: PlanningKind, anchor: string): Pro
     throw new Error('Dữ liệu kế hoạch không đầy đủ. Thử tải lại.');
   }
   return data as unknown as PlanningSnapshot;
+}
+/** Extra reads only enrich already-authorized planning items with their work group. */
+export async function fetchWorkPlanning(kind: PlanningKind, anchor: string): Promise<PlanningSnapshot> {
+  const previous = kind === 'week' ? previousPlanningWeek(getPlanningPeriod(kind, anchor)) : null;
+  const [snapshot, previousSnapshot] = await Promise.all([
+    fetchPlanningPeriod(kind, anchor),
+    previous ? fetchPlanningPeriod('week', previous.end) : Promise.resolve(null),
+  ]);
+  const years = [...new Set(snapshot.activities.map(a => a.year).filter((year): year is number => Number.isInteger(year)))];
+  const groups = new Map<string, string | null | undefined>();
+  // Keep supplemental year reads sequential; never extend the planning scope with their rows.
+  for (const year of years) {
+    const dashboard = await fetchVmpDataFromSupabase(year);
+    dashboard.activities.forEach(a => groups.set(a.id, a.group));
+  }
+  return {
+    ...snapshot,
+    activities: snapshot.activities.map(a => ({ ...a, group: groups.has(a.id) ? groups.get(a.id) : a.group })),
+    previousEntries: previousSnapshot?.entries ?? [],
+  };
 }
 export async function saveWorkPlan(input: SaveWorkPlanInput): Promise<PlanningEntry> {
   const data = await call('rpc_save_work_plan', {

@@ -6,7 +6,7 @@ import { bangkokCalendarDate, isVmpComplete, vmpDeadlineDate } from '../lib/vmpD
 import ViewportDialog from '../components/ui/ViewportDialog.tsx';
 import { useRegisterDirtyState } from '../components/ui/DirtyStateProvider.tsx';
 import { fetchWorkPlanning, saveWorkPlan } from '../features/planning/planningApi.ts';
-import { buildPlanningBoard, getPlanningPeriod, STAGE_LABELS, planningStageDone } from '../features/planning/planningModel.ts';
+import { buildPlanningBoard, getPlanningPeriod, STAGE_LABELS, planningStageDone, planningGroup, matchesPlanningFilters, previousPlanningWeek } from '../features/planning/planningModel.ts';
 import type { PlanningEntry, PlanningKind, PlanningPeriod, PlanningSnapshot, PlanningStage, PlannedActivity } from '../features/planning/planningModel.ts';
 import '../features/planning/planning.css';
 const dateLabel = (day: string | null | undefined) => day ? day.split('-').reverse().join('/') : 'Chưa có hạn';
@@ -108,6 +108,7 @@ export default function PlanningPage({
   const [kind, setKind] = useState<PlanningKind>('month');
   const [anchor, setAnchor] = useState(today);
   const [tab, setTab] = useState<'plan' | 'backlog'>('plan');
+  const [group, setGroup] = useState('');
   const [person, setPerson] = useState('');
   const [search, setSearch] = useState('');
   const [state, setState] = useState<{
@@ -153,11 +154,14 @@ export default function PlanningPage({
   const board = useMemo(() => snapshot ? buildPlanningBoard(snapshot.activities, snapshot.entries, period, today) : null, [snapshot, period, today]);
   const editable = canEdit && snapshot?.can_edit === true;
   const q = search.trim().toLocaleLowerCase('vi');
-  const matches = (a: Activity, entry?: PlanningEntry) => {
-    const who = entry?.assignee_id;
-    const personMatch = !person || (entry ? who === person : [a._raw?.owner_person_id, a._raw?.support_person_id].includes(person));
-    return personMatch && (!q || [a.id, title(a), a.owner, a.support, entry?.objective, entry?.assignee_name].filter(Boolean).join(' ').toLocaleLowerCase('vi').includes(q));
-  };
+  const filters = {group, person, search};
+  const matches = (a: Activity, entry?: PlanningEntry) => matchesPlanningFilters(a, filters, entry);
+  const previousPeriod = useMemo(() => kind === 'week' ? previousPlanningWeek(period) : null, [kind, period]);
+  const previousBoard = useMemo(() => snapshot && previousPeriod
+    ? buildPlanningBoard(snapshot.activities, snapshot.previousEntries ?? [], previousPeriod, today) : null,
+    [snapshot, previousPeriod, today]);
+  const previousPlans = previousBoard?.planned.filter(p => matches(p.activity, p.entry)) ?? [];
+  const groups = useMemo(() => [...new Set(snapshot?.activities.map(planningGroup) ?? [])].sort((a,b) => a.localeCompare(b,'vi')), [snapshot]);
   const planned = board?.planned.filter(p => matches(p.activity, p.entry)) ?? [];
   const backlog = board?.backlog.filter(a => matches(a)) ?? [];
   const upcoming = board?.upcoming.filter(a => matches(a)) ?? [];
@@ -165,7 +169,7 @@ export default function PlanningPage({
   const allPeople = useMemo(() => {
     const map = new Map<string, string>();
     snapshot?.people.forEach(p => map.set(p.id, p.name));
-    snapshot?.entries.forEach(e => map.set(e.assignee_id, e.assignee_name));
+    [...(snapshot?.entries ?? []), ...(snapshot?.previousEntries ?? [])].forEach(e => map.set(e.assignee_id, e.assignee_name));
     snapshot?.activities.forEach(a => {
       if (typeof a._raw?.owner_person_id === 'string') map.set(a._raw.owner_person_id, a.owner || 'Người phụ trách');
       if (typeof a._raw?.support_person_id === 'string') map.set(a._raw.support_person_id, a.support || 'Người hỗ trợ');
@@ -176,8 +180,14 @@ export default function PlanningPage({
     activity,
     entry: board?.planned.find(p => p.activity.id === activity.id)?.entry
   });
-  function itemMeta(a: Activity) {
-    return <><span className="kp-code">{a.id}</span><h4>{title(a)}</h4><p>Phụ trách VMP: {a.owner || 'Chưa phân công'}{a.support ? ` · Hỗ trợ: ${a.support}` : ''}</p><p>Hạn VMP gốc: <strong>{dateLabel(vmpDeadlineDate(a))}</strong>{vmpDeadlineDate(a) && vmpDeadlineDate(a)! < today && !isVmpComplete(a) && <span className="kp-badge kp-late">Quá hạn VMP</span>}</p></>;
+  function workCell(a: Activity) {
+    return <><span className="kp-code">{a.id}</span><strong className="kp-work-title">{title(a)}</strong></>;
+  }
+  function deadlineCell(a: Activity) {
+    return <>{dateLabel(vmpDeadlineDate(a))}{vmpDeadlineDate(a) && vmpDeadlineDate(a)! < today && !isVmpComplete(a) && <span className="kp-badge kp-late">Quá hạn VMP</span>}</>;
+  }
+  function completion(a: Activity) {
+    return <><span className={`kp-badge ${planningStageDone(a, 'report') ? 'kp-done' : ''}`}>{planningStageDone(a, 'report') ? 'Báo cáo đã hoàn thành' : 'Báo cáo chưa hoàn thành'}</span><span className={`kp-badge ${isVmpComplete(a) ? 'kp-done' : ''}`}>{isVmpComplete(a) ? 'VMP đã hoàn thành' : 'VMP chưa hoàn thành'}</span></>;
   }
   function progress(a: Activity) {
     return onOpenProgress ? <button type="button" className="kp-button" onClick={() => onOpenProgress({
@@ -187,17 +197,21 @@ export default function PlanningPage({
       year: a.year
     })}>Mở tiến độ VMP</button> : null;
   }
-  function taskCard(p: PlannedActivity, monthly = false) {
-    return <article className="kp-task" key={p.entry.id}>
-  <div>{itemMeta(p.activity)}<p className="kp-objective">{p.entry.objective}</p><p><strong>{p.entry.assignee_name}</strong> · {STAGE_LABELS[p.entry.stage]} · {dateLabel(p.entry.scheduled_on)}</p><span className={`kp-badge ${p.stageDone ? 'kp-done' : ''}`}>{p.stageDone ? 'Đã đạt mục tiêu công việc' : 'Chưa đạt mục tiêu công việc'}</span><span className={`kp-badge ${isVmpComplete(p.activity) ? 'kp-done' : ''}`}>{isVmpComplete(p.activity) ? 'VMP đã hoàn thành' : 'VMP chưa hoàn thành'}</span>{!p.stageDone && p.entry.scheduled_on < today && <span className="kp-badge kp-late">Trễ lịch xử lý</span>}</div>
-  <div className="kp-actions">{editable && !monthly && <button type="button" data-edit-plan className="kp-button" onClick={() => setEditing({
-          activity: p.activity,
-          entry: p.entry
-        })}>Sửa kế hoạch</button>}{editable && monthly && <button type="button" className="kp-button" onClick={() => newPlan(p.activity)}>Chia việc vào tuần</button>}{progress(p.activity)}</div>
- </article>;
+  function planTable(items: PlannedActivity[], label: string, mode: 'current' | 'month' | 'previous' = 'current') {
+    return <div className="kp-table-scroll" role="region" aria-label={label} tabIndex={0}><table className="kp-table"><caption>{label}</caption><thead><tr>{['Nhóm việc', 'Công việc / mục tiêu', 'Người thực hiện', 'Ngày dự kiến / hạn VMP', 'Tiến độ đã lưu', 'Thao tác'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{items.map(p => <tr key={p.entry.id}>
+      <td>{planningGroup(p.activity)}</td><td>{workCell(p.activity)}<p className="kp-objective">{p.entry.objective}</p><small>{STAGE_LABELS[p.entry.stage]}</small></td>
+      <td><strong>{p.entry.assignee_name}</strong><p className="kp-muted">Phụ trách VMP: {p.activity.owner || 'Chưa phân công'}{p.activity.support ? ` · Hỗ trợ: ${p.activity.support}` : ''}</p></td>
+      <td><strong>{dateLabel(p.entry.scheduled_on)}</strong><p className="kp-muted">Hạn VMP: {deadlineCell(p.activity)}</p></td>
+      <td><span className={`kp-badge ${p.stageDone ? 'kp-done' : ''}`}>{p.stageDone ? 'Đã đạt mục tiêu công việc' : 'Chưa đạt mục tiêu công việc'}</span>{completion(p.activity)}{!p.stageDone && p.entry.scheduled_on < today && <span className="kp-badge kp-late">Trễ lịch xử lý</span>}</td>
+      <td><div className="kp-actions">{editable && mode === 'current' && <button type="button" data-edit-plan className="kp-button" onClick={() => setEditing({activity: p.activity, entry: p.entry})}>Sửa kế hoạch</button>}{editable && mode === 'month' && <button type="button" className="kp-button" onClick={() => newPlan(p.activity)}>Chia việc vào tuần</button>}{progress(p.activity)}</div></td>
+    </tr>)}</tbody></table></div>;
   }
-  function candidates(items: Activity[], empty: string) {
-    return items.length ? <div className="kp-list">{items.map(a => <article key={a.id} className="kp-task" data-planning-item={a.id}><div>{itemMeta(a)}<p>Còn cần làm: {(Object.keys(STAGE_LABELS) as PlanningStage[]).filter(s => !planningStageDone(a, s)).map(s => STAGE_LABELS[s]).join(' → ') || 'Kiểm tra tiến độ VMP'}</p>{snapshot?.entries.filter(e => e.plan_item_id === a.id && e.scheduled_on < period.start && !planningStageDone(a, e.stage)).slice(-2).map(e => <p key={e.id} className="kp-warning">Mục tiêu kỳ trước chưa đạt ({dateLabel(e.scheduled_on)}): {e.objective} · {e.assignee_name}</p>)}{board?.planned.some(p => p.activity.id === a.id) && <span className="kp-badge">Đã có lịch xử lý trong kỳ</span>}</div><div className="kp-actions">{editable && <button type="button" data-add-plan className="kp-button kp-primary" onClick={() => newPlan(a)}><Plus size={16} aria-hidden="true" /> {board?.planned.some(p => p.activity.id === a.id) ? 'Điều chỉnh kế hoạch' : 'Đưa vào kế hoạch'}</button>}{progress(a)}</div></article>)}</div> : <p className="kp-empty">{empty}</p>;
+  function candidates(items: Activity[], empty: string, label: string) {
+    return items.length ? <div className="kp-table-scroll" role="region" aria-label={label} tabIndex={0}><table className="kp-table"><caption>{label}</caption><thead><tr>{['Nhóm việc', 'Công việc', 'Phụ trách / hỗ trợ', 'Hạn VMP', 'Nội dung cần rà soát', 'Thao tác'].map(h => <th key={h} scope="col">{h}</th>)}</tr></thead><tbody>{items.map(a => <tr key={a.id} data-planning-item={a.id}>
+      <td>{planningGroup(a)}</td><td>{workCell(a)}</td><td><strong>{a.owner || 'Chưa phân công'}</strong>{a.support && <p>Hỗ trợ: {a.support}</p>}</td><td>{deadlineCell(a)}</td>
+      <td><p>Còn cần làm: {(Object.keys(STAGE_LABELS) as PlanningStage[]).filter(s => !planningStageDone(a, s)).map(s => STAGE_LABELS[s]).join(' → ') || 'Kiểm tra tiến độ VMP'}</p>{snapshot?.entries.filter(e => e.plan_item_id === a.id && e.scheduled_on < period.start && !planningStageDone(a, e.stage)).slice(-2).map(e => <p key={e.id} className="kp-warning">Mục tiêu kỳ trước chưa đạt ({dateLabel(e.scheduled_on)}): {e.objective} · {e.assignee_name}</p>)}{board?.planned.some(p => p.activity.id === a.id) && <span className="kp-badge">Đã có lịch xử lý trong kỳ</span>}</td>
+      <td><div className="kp-actions">{editable && <button type="button" data-add-plan className="kp-button kp-primary" onClick={() => newPlan(a)}><Plus size={16} aria-hidden="true" /> {board?.planned.some(p => p.activity.id === a.id) ? 'Điều chỉnh kế hoạch' : 'Đưa vào kế hoạch'}</button>}{progress(a)}</div></td>
+    </tr>)}</tbody></table></div> : <p className="kp-empty">{empty}</p>;
   }
   return <section className="kp-page" data-planning-page>
   <header className="kp-heading"><div><p className="kp-eyebrow">CÙNG HƯỚNG ĐẾN HOÀN THÀNH VMP</p><h2><Target aria-hidden="true" size={25} /> Kế hoạch VMP</h2><p>Chọn việc cần hoàn tất, giao người thực hiện và giữ việc tồn trong tầm nhìn.</p></div><button type="button" className="kp-button" disabled={!snapshot && !error} onClick={() => setReload(n => n + 1)}><RefreshCw size={16} aria-hidden="true" /> Cập nhật</button></header>
@@ -222,15 +236,16 @@ export default function PlanningPage({
   {notice && <p role="status" className="kp-success">{notice}</p>}
   {snapshot && board && <>
    <div className="kp-stats"><div><strong>{board.planned.length}</strong><span>Việc đã lên lịch trong kỳ</span></div><div><strong>{board.planned.filter(p => p.stageDone).length}/{board.planned.length}</strong><span>Mục tiêu công việc đã đạt</span></div><div><strong>{board.planned.filter(p => isVmpComplete(p.activity)).length}/{board.planned.length}</strong><span>Hạng mục trong kế hoạch đã xong VMP</span></div><button type="button" onClick={() => setTab('backlog')}><strong>{board.backlog.length}</strong><span>Việc tồn cần rà soát</span></button></div>
-   <div className="kp-filters"><label>Tìm hạng mục / mục tiêu<input type="search" placeholder="Mã, tên hạng mục, mục tiêu…" value={search} onChange={e => setSearch(e.target.value)} /></label><label>Theo người<select aria-label="Lọc người thực hiện" value={person} onChange={e => setPerson(e.target.value)}><option value="">Tất cả trong phạm vi</option>{allPeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label></div>
+   <div className="kp-filters"><label>Nhóm việc<select aria-label="Lọc nhóm việc" value={group} onChange={e => setGroup(e.target.value)}><option value="">Tất cả nhóm việc</option>{groups.map(g => <option key={g} value={g}>{g}</option>)}</select></label><label>Người thực hiện<select aria-label="Lọc người thực hiện" value={person} onChange={e => setPerson(e.target.value)}><option value="">Tất cả trong phạm vi</option>{allPeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><label>Công việc<input type="search" aria-label="Tìm công việc" placeholder="Mã, tên công việc, mục tiêu…" value={search} onChange={e => setSearch(e.target.value)} /></label><button type="button" className="kp-button" disabled={!group && !person && !search} onClick={() => {setGroup('');setPerson('');setSearch('');}}>Xóa bộ lọc</button></div>
    {person && <p className="kp-muted">Kế hoạch lọc theo người được giao việc; danh sách cần lập lọc theo phụ trách / hỗ trợ VMP.</p>}
+   {kind === 'week' && previousPeriod && <section className="kp-section" data-previous-week><h3>Kết quả tuần trước <span>{previousPlans.length}/{previousBoard?.planned.length ?? 0}</span></h3><p className="kp-muted">Tuần {dateLabel(previousPeriod.start)} – {dateLabel(previousPeriod.end)}. Đối chiếu tiến độ VMP và báo cáo hiện tại đã lưu; không phải ảnh chụp trạng thái tại cuối tuần.</p><p className="kp-result" role="status">Theo bộ lọc: {previousPlans.filter(p => p.stageDone).length}/{previousPlans.length} mục tiêu đã đạt · {previousPlans.filter(p => planningStageDone(p.activity, 'report')).length}/{previousPlans.length} báo cáo đã hoàn thành · {previousPlans.filter(p => isVmpComplete(p.activity)).length}/{previousPlans.length} VMP đã hoàn thành.</p>{previousPlans.length ? planTable(previousPlans, 'Kết quả tuần trước', 'previous') : <p className="kp-empty">Không có kế hoạch tuần trước theo phạm vi và bộ lọc hiện tại.</p>}</section>}
    {tab === 'plan' ? <>
-    <section className="kp-section" data-saved-plans><h3>{kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần'} <span>{planned.length}</span></h3><p className="kp-muted">Mục tiêu được đối chiếu với tiến độ VMP đã lưu. Sau khi cập nhật hồ sơ, bấm Cập nhật để xem kết quả.</p>{planned.length ? <div className="kp-list">{planned.map(p => taskCard(p))}</div> : <p className="kp-empty">Chưa có công việc được lập cho kỳ này. Chọn hạng mục đến hạn hoặc việc tồn bên dưới để lên kế hoạch.</p>}</section>
-    {kind === 'week' && <section className="kp-section" data-month-plans><h3>Kế hoạch tháng liên quan</h3><p className="kp-muted">Dùng mục tiêu tháng để chia việc tuần; tuần giao tháng hiển thị mục tiêu của cả hai tháng.</p>{board.monthEntries.filter(p => matches(p.activity, p.entry)).length ? <div className="kp-list">{board.monthEntries.filter(p => matches(p.activity, p.entry)).map(p => taskCard(p, true))}</div> : <p className="kp-empty">Chưa có kế hoạch tháng liên quan.</p>}</section>}
-    <section className="kp-section"><h3>Hạng mục VMP đến hạn trong kỳ <span>{upcoming.length}</span></h3>{candidates(upcoming, 'Không có hạng mục đến hạn trong kỳ theo bộ lọc hiện tại.')}</section>
+    <section className="kp-section" data-saved-plans><h3>{kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần'} <span>{planned.length}/{board.planned.length}</span></h3><p className="kp-muted">Mục tiêu được đối chiếu với tiến độ VMP đã lưu. Sau khi cập nhật hồ sơ, bấm Cập nhật để xem kết quả.</p>{planned.length ? planTable(planned, kind === 'month' ? 'Công việc trong tháng' : 'Công việc trong tuần') : <p className="kp-empty">Chưa có công việc được lập cho kỳ này. Chọn hạng mục đến hạn hoặc việc tồn bên dưới để lên kế hoạch.</p>}</section>
+    {kind === 'week' && <section className="kp-section" data-month-plans><h3>Kế hoạch tháng liên quan <span>{board.monthEntries.filter(p => matches(p.activity, p.entry)).length}/{board.monthEntries.length}</span></h3><p className="kp-muted">Dùng mục tiêu tháng để chia việc tuần; tuần giao tháng hiển thị mục tiêu của cả hai tháng.</p>{board.monthEntries.filter(p => matches(p.activity, p.entry)).length ? planTable(board.monthEntries.filter(p => matches(p.activity, p.entry)), 'Kế hoạch tháng liên quan', 'month') : <p className="kp-empty">Chưa có kế hoạch tháng liên quan.</p>}</section>}
+    <section className="kp-section"><h3>Hạng mục VMP đến hạn trong kỳ <span>{upcoming.length}/{board.upcoming.length}</span></h3>{candidates(upcoming, 'Không có hạng mục đến hạn trong kỳ theo bộ lọc hiện tại.', 'Hạng mục VMP đến hạn')}</section>
    </> : null}
-   <section className="kp-section kp-backlog"><h3><AlertTriangle size={19} aria-hidden="true" /> Việc tồn VMP cần đưa về kế hoạch <span>{backlog.length}</span></h3><p className="kp-muted">Gồm hạng mục chưa xong từ năm trước, có hạn trước kỳ đang chọn hoặc chưa có hạn. Việc đã được lên lịch vẫn ở đây đến khi VMP hoàn thành.</p>{candidates(backlog, 'Không có việc tồn trong phạm vi và bộ lọc hiện tại.')}</section>
-   <details className="kp-section" data-other-items open={q ? true : undefined}><summary>Chọn hạng mục VMP khác để lập kế hoạch sớm ({other.length})</summary><p className="kp-muted">Có thể lên lịch đề cương, thẩm định hoặc báo cáo trước kỳ đến hạn VMP.</p>{candidates(other, 'Không có hạng mục khác theo bộ lọc hiện tại.')}</details>
+   <section className="kp-section kp-backlog"><h3><AlertTriangle size={19} aria-hidden="true" /> Việc tồn VMP cần đưa về kế hoạch <span>{backlog.length}/{board.backlog.length}</span></h3><p className="kp-muted">Gồm hạng mục chưa xong từ năm trước, có hạn trước kỳ đang chọn hoặc chưa có hạn. Việc đã được lên lịch vẫn ở đây đến khi VMP hoàn thành.</p>{candidates(backlog, 'Không có việc tồn trong phạm vi và bộ lọc hiện tại.', 'Việc tồn cần rà soát')}</section>
+   <details className="kp-section" data-other-items open={q ? true : undefined}><summary>Chọn hạng mục VMP khác để lập kế hoạch sớm ({other.length}/{board.other.length})</summary><p className="kp-muted">Có thể lên lịch đề cương, thẩm định hoặc báo cáo trước kỳ đến hạn VMP.</p>{candidates(other, 'Không có hạng mục khác theo bộ lọc hiện tại.', 'Hạng mục lập kế hoạch sớm')}</details>
    {!editable && <p className="kp-muted">Bạn đang xem kế hoạch. Quản trị viên hoặc quản lý QA lập và điều phối công việc.</p>}
   </>}
   {editing && snapshot && editable && <PlanningForm activity={editing.activity} entry={editing.entry} period={period} anchor={anchor} snapshot={snapshot} onClose={() => setEditing(null)} onSaved={entry => {

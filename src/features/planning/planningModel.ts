@@ -24,6 +24,7 @@ export interface PlanningEntry {
 export interface PlanningSnapshot {
   activities: Activity[];
   entries: PlanningEntry[];
+  previousEntries?: PlanningEntry[];
   people: { id: string; name: string }[];
   can_edit: boolean;
 }
@@ -147,4 +148,25 @@ export function buildPlanningBoard(
     }
   }
   return { planned, backlog: backlog.sort(activityOrder), upcoming: upcoming.sort(activityOrder), other: other.sort(activityOrder), monthEntries };
+}
+
+export function planningGroup(activity: Activity): string {
+  return activity.group?.trim() || 'Chưa phân nhóm';
+}
+export interface PlanningFilters { group: string; person: string; search: string }
+export function matchesPlanningFilters(activity: Activity, filters: PlanningFilters, entry?: PlanningEntry): boolean {
+  if (filters.group && planningGroup(activity) !== filters.group) return false;
+  if (filters.person && (entry ? entry.assignee_id !== filters.person
+    : ![activity._raw?.owner_person_id, activity._raw?.support_person_id].includes(filters.person))) return false;
+  const query = filters.search.trim().toLocaleLowerCase('vi');
+  return !query || [activity.id, activity.name, activity.objName, activity.obj, activity.owner,
+    activity.support, entry?.objective, entry?.assignee_name].filter(Boolean).join(' ').toLocaleLowerCase('vi').includes(query);
+}
+
+/** Null at the server's earliest supported anchor; never send an invalid RPC date. */
+export function previousPlanningWeek(period: PlanningPeriod): PlanningPeriod | null {
+  const end = new Date(`${period.start}T00:00:00Z`);
+  end.setUTCDate(end.getUTCDate() - 1);
+  const anchor = dayString(end);
+  return anchor < '2000-01-01' ? null : getPlanningPeriod('week', anchor);
 }

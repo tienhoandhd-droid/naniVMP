@@ -14,6 +14,9 @@ const activities=[
  {id:'DONE/2025',code:'DONE/2025',obj:'DONE',name:'Hồ sơ đã xong',year:2025,state:'active',st:'done',type:'PQ',dlVmp:'2025-11-01',_raw:{status_vmp:'completed'}},
 ];
 const people=[{id:'81000000-0000-4000-8000-000000000001',name:'QA A'}];
+const previousEntries=[{id:'previous-done',plan_item_id:'DONE/2025',period_kind:'week',period_start:'2026-11-23',scheduled_on:'2026-11-27',stage:'report',objective:'Chốt báo cáo tuần trước',assignee_id:people[0].id,assignee_name:'QA A',version:1},{id:'previous-open',plan_item_id:'OLD/2025-PQ',period_kind:'week',period_start:'2026-11-23',scheduled_on:'2026-11-26',stage:'report',objective:'Báo cáo còn thiếu',assignee_id:people[0].id,assignee_name:'QA A',version:1}];
+activities[3].actReport='2026-11-27';
+activities.forEach(a=>{a._raw.owner_person_id=people[0].id;});
 let entries=[], failSave=false, failRead=false, conflict=false, rightsRevoked=false, failYearRead=false;
 const click=async(p,text)=>{const ok=await p.evaluate(t=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);if(b){b.click();return true;}return false;},text);assert.ok(ok,`button ${text}`);};
 const text=async p=>p.$eval('[data-planning-page]',el=>el.textContent);
@@ -29,7 +32,7 @@ async function open(readonly=false){
   const rightsPayload=k.rpc_my_editable_progress_rights;
   k.rpc_my_editable_progress_rights=()=>rightsRevoked?{ok:true,rights:[]}:rightsPayload;
   const canonicalOld={...dash.activities[0],...activities[0],version:7,canonical_deadline:'2025-12-31',days_left:-337,status_as_of:'2026-12-03',_raw:{...dash.activities[0]._raw,...activities[0]._raw,version:7,tt_de_cuong:'not_started',tt_tham_dinh:'not_started',tt_bao_cao:'not_started',tt_vmp:'not_started',ngay_de_cuong:null,ngay_tham_dinh:null,ngay_bao_cao:null,ngay_vmp:null}};
-  k.rpc_get_vmp_dashboard_v2=args=>args.p_year===2025&&failYearRead?null:args.p_year===2025?{...dash,year:2025,activities:[canonicalOld]}:dash;
+  k.rpc_get_vmp_dashboard_v2=args=>args.p_year===2025&&failYearRead?null:{...dash,year:args.p_year,activities:activities.filter(a=>a.year===args.p_year).map(a=>({...dash.activities[0],...a,...(a.id==='OLD/2025-PQ'?canonicalOld:{}),group:a.id==='UNDATED/2026'?null:'Hệ thống'}))};
   k.rpc_update_progress=args=>{
    assert.equal(args.p_validation_code,'OLD/2025-PQ');
    if(args.p_expected_version!==canonicalOld.version)return {ok:false,code:'version_conflict',error:'Phiên bản đã thay đổi'};
@@ -38,7 +41,7 @@ async function open(readonly=false){
    if(process.env.PLANNING_READBACK_FAIL)failYearRead=true;
    return {ok:true,version:canonicalOld.version};
   };
-  k.rpc_get_work_planning=args=>failRead?{ok:false,error:'Không tải được kế hoạch thử nghiệm'}:{ok:true,can_edit:!readonly,activities,entries,people:readonly?[]:people};
+  k.rpc_get_work_planning=args=>failRead?{ok:false,error:'Không tải được kế hoạch thử nghiệm'}:{ok:true,can_edit:!readonly,activities,entries:args.p_anchor==='2026-11-29'?previousEntries:entries,people:readonly?[]:people};
   k.rpc_save_work_plan=a=>{
    if(failSave)return {ok:false,error:'Chưa lưu được kế hoạch thử nghiệm'};
    if(conflict)return {ok:false,error_code:'CONFLICT',error:'Kế hoạch đã thay đổi. Tải lại để xem bản mới trước khi sửa.'};
@@ -62,7 +65,8 @@ async function fill(p){
 try{
  const {p,errors}=await open();
  if(process.env.PLANNING_LINK_ONLY){
-  await p.click('[data-planning-item="OLD/2025-PQ"] button:last-child');
+  if(process.env.PLANNING_PREVIOUS_LINK){await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-previous-week]');}
+  await p.click(process.env.PLANNING_PREVIOUS_LINK ? '[data-previous-week] tbody tr:first-child button:last-child' : '[data-planning-item="OLD/2025-PQ"] button:last-child');
   await p.waitForFunction(()=>[...document.querySelectorAll('[role=dialog]')].some(e=>e.textContent.includes('OLD/2025-PQ')),{timeout:10000});
   if(process.env.PLANNING_SAVE_TWICE){
    await p.waitForSelector('#pem-tt_de_cuong');await p.select('#pem-tt_de_cuong','Đang thực hiện');await p.type('#pem-ly-do','Cập nhật công việc tồn');await click(p,'Lưu 1 thay đổi');await p.waitForSelector('[role=dialog]',{hidden:true});await p.waitForNetworkIdle({idleTime:1200,timeout:15000});
@@ -80,6 +84,7 @@ try{
   rightsRevoked=true;await p.evaluate(()=>window.dispatchEvent(new Event('focus')));await p.waitForSelector('[role=dialog]',{hidden:true});
   console.log('PASS prior year planner opens canonical progress form and closes on rights revoke');await p.close();process.exitCode=0;
  }else{
+ assert.ok(await p.$('.kp-backlog table'),'review work is a semantic table');
  assert.match(await text(p),/Việc trôi năm trước/);assert.match(await text(p),/Chưa lên lịch/);
  assert.doesNotMatch(await text(p),/Hồ sơ đã xong/);
  await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);
@@ -92,6 +97,23 @@ try{
  await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-month-plans]');
  assert.match(await p.$eval('[data-month-plans]',e=>e.textContent),/Hoàn tất VMP tồn năm trước/);
  await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
+ assert.ok(await p.$('[data-saved-plans] table'),'weekly plan is a semantic table');
+ assert.equal(await p.$$eval('[data-previous-week] tbody tr',es=>es.length),2,'previous week includes completed and incomplete entries');
+ assert.match(await p.$eval('[data-previous-week]',e=>e.textContent),/Chốt báo cáo tuần trước/);
+ assert.match(await p.$eval('[data-previous-week] .kp-result',e=>e.textContent),/1\/2 mục tiêu đã đạt · 1\/2 báo cáo đã hoàn thành · 1\/2 VMP đã hoàn thành/);
+ assert.match(await p.$eval('[data-previous-week] tbody tr:first-child',e=>e.textContent),/Báo cáo chưa hoàn thành/);
+ assert.match(await p.$eval('[data-previous-week] tbody tr:last-child',e=>e.textContent),/Báo cáo đã hoàn thành/);
+ assert.equal(await p.$$eval('[data-previous-week] [data-edit-plan]',es=>es.length),0);
+ await p.select('[aria-label="Lọc nhóm việc"]','Hệ thống');
+ await p.select('[aria-label="Lọc người thực hiện"]',people[0].id);
+ await p.type('[aria-label="Tìm công việc"]','Chốt báo cáo');
+ assert.equal(await p.$$eval('[data-previous-week] tbody tr',es=>es.length),1,'combined filters apply to previous results');
+ assert.equal(await p.$$eval('[data-saved-plans] tbody tr',es=>es.length),0,'search excludes nonmatching current tasks');
+ await click(p,'Xóa bộ lọc');
+ assert.equal(await p.$$eval('[data-previous-week] tbody tr',es=>es.length),2,'reset restores rows');
+ await p.select('[aria-label="Lọc nhóm việc"]','Chưa phân nhóm');
+ assert.equal(await p.$$eval('.kp-backlog tbody tr',es=>es.length),1,'ungrouped filter uses canonical dashboard group');
+ await click(p,'Xóa bộ lọc');
  assert.equal(entries.length,2,'month + week stored independently');
  assert.equal(entries[1].scheduled_on,'2026-12-04','chosen day persisted');
  await p.$eval('[data-other-items]',e=>{e.open=true;});
@@ -103,9 +125,11 @@ try{
  assert.ok(await p.$('#planning-objective'),'conflict retains form');conflict=false;await click(p,'Hủy');
  await p.setViewport({width:375,height:812});
  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'mobile no page overflow');
+ assert.ok(await p.$eval('[data-previous-week] .kp-table-scroll',e=>e.scrollWidth>e.clientWidth && e.tabIndex===0),'table scrolls locally and is keyboard focusable');
+ await p.$eval('[data-planning-page]',e=>e.scrollIntoView({block:'start'}));
  assert.deepEqual(errors,[]);
- await p.screenshot({path:'/home/admin1/VMP/.cpc1/work-planning-20261203/mobile.png',fullPage:true});
- await p.setViewport({width:1440,height:1000});await p.screenshot({path:'/home/admin1/VMP/.cpc1/work-planning-20261203/desktop.png',fullPage:true});await p.close();
+ await p.screenshot({path:'/home/admin1/VMP/.cpc1/planning-tables-20261204/mobile.png',fullPage:true});
+ await p.setViewport({width:1440,height:1000});await p.$eval('[data-planning-page]',e=>e.scrollIntoView({block:'start'}));await p.screenshot({path:'/home/admin1/VMP/.cpc1/planning-tables-20261204/desktop.png',fullPage:true});await p.close();
  const ro=await open(true);assert.equal(await ro.p.$$eval('[data-add-plan],[data-edit-plan]',e=>e.length),0,'read-only has no write controls');await ro.p.close();
  failRead=true;const er=await open();await er.p.waitForFunction(()=>document.body.textContent.includes('Không tải được kế hoạch'));assert.equal(await er.p.$$eval('[data-add-plan]',e=>e.length),0,'error does not show stale tasks');await er.p.close();
  console.log('PASS planning browser month/week/backlog/save/reload/error/conflict/readonly/mobile (synthetic auth + API fixture)');
