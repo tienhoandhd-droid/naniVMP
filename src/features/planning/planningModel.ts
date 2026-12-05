@@ -198,3 +198,23 @@ export function defaultPlanningSendDate(today: string): string {
   try { planningWeekFromSendDate(send); return send; }
   catch { day.setUTCDate(day.getUTCDate() - 7); return dayString(day); }
 }
+
+/** Work weeks stay Monday–Sunday; Saturday/Sunday prepare the following week. */
+export function defaultPlanningWeek(today: string): PlanningPeriod {
+  const week = getPlanningPeriod('week', today);
+  const weekday = new Date(`${today}T00:00:00Z`).getUTCDay();
+  if (weekday === 6 || weekday === 0) {
+    const next = new Date(`${week.start}T00:00:00Z`);
+    next.setUTCDate(next.getUTCDate() + 7);
+    if (dayString(next) <= '2200-12-31') return getPlanningPeriod('week', dayString(next));
+  }
+  return week;
+}
+export function planningSendDate(week: PlanningPeriod): string {
+  const day = new Date(`${week.start}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - 2);
+  return dayString(day);
+}
+export function planningEntryForPeriod(entry: PlanningEntry | undefined, period: PlanningPeriod): PlanningEntry | undefined {
+  return entry?.period_kind === period.kind && entry.period_start === period.start ? entry : undefined;
+}

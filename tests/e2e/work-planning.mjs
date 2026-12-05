@@ -60,7 +60,7 @@ async function open(readonly=false){
    const d=new Date(a.p_anchor+'T00:00:00Z');if(a.p_kind==='month')d.setUTCDate(1);else d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
    const start=d.toISOString().slice(0,10);
    const old=entries.find(e=>e.plan_item_id===a.p_plan_item_id&&e.period_kind===a.p_kind&&e.period_start===start);
-   assert.equal(a.p_expected_version,old?.version??0);assert.ok(a.p_reason.trim());
+   if(a.p_expected_version!==(old?.version??0))return {ok:false,error_code:'CONFLICT',error:'Kế hoạch đã thay đổi. Tải lại để xem bản mới trước khi sửa.'};assert.ok(a.p_reason.trim());
    const entry={cancelled_at:null,id:old?.id??`plan-${entries.length}`,plan_item_id:a.p_plan_item_id,period_kind:a.p_kind,period_start:start,scheduled_on:a.p_scheduled_on,stage:a.p_stage,objective:a.p_objective,assignee_id:a.p_assignee_id,assignee_name:'QA A',version:(old?.version??0)+1};
    entries=entries.filter(e=>e.id!==entry.id).concat(entry);return {ok:true,entry};
   };
@@ -76,7 +76,39 @@ async function fill(p){
 }
 try{
  const {p,errors}=await open();
- if(process.env.PLANNING_CANCEL_REVOKE){
+ if(process.env.PLANNING_PICK_TARGET){
+  entries=[{id:'existing-target',plan_item_id:'OLD/2025-PQ',period_kind:'week',period_start:'2026-12-14',scheduled_on:'2026-12-16',stage:'report',objective:'Giữ kế hoạch tuần cũ',assignee_id:people[0].id,assignee_name:'QA A',version:4}];
+  await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-month-plans]');
+  await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);
+  await p.$eval('[aria-label="Tuần thực hiện công việc"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-16');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.deepEqual(await p.$eval('#planning-day',e=>({value:e.value,min:e.min,max:e.max})),{value:'2026-12-14',min:'2026-12-14',max:'2026-12-20'});
+  await click(p,'Lưu kế hoạch');await p.waitForFunction(()=>document.body.textContent.includes('Kế hoạch đã thay đổi'));
+  assert.equal(entries.length,1);assert.equal(entries[0].version,4);assert.equal(entries[0].objective,'Giữ kế hoạch tuần cũ');
+  assert.equal(await p.$eval('#planning-objective',e=>e.value),'Hoàn tất VMP tồn năm trước','collision retains draft');
+  await p.$eval('[aria-label="Tuần thực hiện công việc"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-09');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+  await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
+  await p.waitForFunction(()=>document.querySelector('.kp-scope')?.textContent.includes('07/12/2026'));
+  await p.waitForSelector('[data-saved-plans] tbody tr');
+  assert.equal(entries.length,2);assert.equal(entries.find(e=>e.id==='existing-target').version,4);
+  const saved=entries.find(e=>e.id!=='existing-target');assert.equal(saved.period_start,'2026-12-07');assert.equal(saved.scheduled_on,'2026-12-07');assert.equal(saved.version,1);
+  assert.match(await p.$eval('[data-saved-plans]',e=>e.textContent),/Hoàn tất VMP tồn năm trước/);
+  await p.reload({waitUntil:'networkidle0'});await p.waitForSelector('[data-saved-plans]');await click(p,'Kế hoạch tuần');
+  await p.$eval('[aria-label="Tuần thực hiện"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-09');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+  await p.waitForFunction(()=>document.querySelector('[data-saved-plans]')?.textContent.includes('Hoàn tất VMP tồn năm trước'));
+  await p.click('[data-saved-plans] [data-edit-plan]');await p.waitForFunction(()=>document.activeElement?.id==='planning-objective');
+  await p.type('#planning-objective',' (điều chỉnh)');await p.type('#planning-reason','Sửa đúng tuần đã lưu');await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
+  assert.equal(entries.find(e=>e.id===saved.id).version,2,'same-week edit uses existing version');
+  const beforeCopy=structuredClone(entries.find(e=>e.id===saved.id));
+  await p.click('[data-saved-plans] [data-edit-plan]');await p.waitForFunction(()=>document.activeElement?.id==='planning-objective');
+  await p.$eval('[aria-label="Tuần thực hiện công việc"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-23');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+  assert.match(await p.$eval('[role=dialog]',e=>e.textContent),/Kế hoạch tuần cũ giữ nguyên/);
+  await p.type('#planning-reason','Lập thêm cho tuần khác');await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
+  await p.waitForFunction(()=>document.querySelector('.kp-scope')?.textContent.includes('21/12/2026'));
+  await p.waitForSelector('[data-saved-plans] tbody tr');
+  assert.equal(entries.length,3);assert.deepEqual(entries.find(e=>e.id===saved.id),beforeCopy,'another-week creation preserves original plan byte-for-byte');
+  assert.equal(entries.find(e=>e.period_start==='2026-12-21').version,1);
+  assert.deepEqual(errors,[]);console.log('PASS target-week selection/collision/draft/readback/reload, same-week versioned edit, other-week creation preserves source');await p.close();
+ }else if(process.env.PLANNING_CANCEL_REVOKE){
   await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-month-plans]');
   await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);await click(p,'Lưu kế hoạch');await p.waitForSelector('#planning-objective',{hidden:true});
   await p.click('[data-saved-plans] [data-cancel-plan]');await p.waitForSelector('#planning-cancel-reason');
@@ -88,18 +120,17 @@ try{
  }else if(process.env.PLANNING_SATURDAY){
   await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-previous-week]');
   assert.match(await p.$eval('.kp-scope',e=>e.textContent),/07\/12\/2026.*13\/12\/2026/,'Saturday prepares next Monday–Sunday');
-  assert.equal(await p.$eval('[aria-label="Thứ Bảy gửi kế hoạch"]',e=>e.value),'2026-12-05');
+  assert.equal(await p.$eval('[aria-label="Tuần thực hiện"]',e=>e.value),'2026-12-07');
+  assert.match(await p.$eval('#planning-week-info',e=>e.textContent),/05\/12\/2026/,'derived Saturday send date');
   await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-day');
-  assert.deepEqual(await p.$eval('#planning-day',e=>({value:e.value,min:e.min,max:e.max})),{value:'2026-12-07',min:'2026-12-07',max:'2026-12-13'},'task finish date belongs to upcoming work week');
+  assert.deepEqual(await p.$eval('#planning-day',e=>({value:e.value,min:e.min,max:e.max})),{value:'2026-12-07',min:'2026-12-07',max:'2026-12-13'});
   await click(p,'Hủy');
-  await p.$eval('[aria-label="Thứ Bảy gửi kế hoạch"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-12');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+  await p.$eval('[aria-label="Tuần thực hiện"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-16');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
   await p.waitForFunction(()=>document.querySelector('.kp-scope').textContent.includes('14/12/2026'));
+  assert.match(await p.$eval('#planning-week-info',e=>e.textContent),/12\/12\/2026/);
   await click(p,'Kế hoạch tháng');await p.select('[aria-label="Tháng kế hoạch"]','1');await click(p,'Kế hoạch tuần');
-  assert.match(await p.$eval('.kp-scope',e=>e.textContent),/14\/12\/2026.*20\/12\/2026/,'month selection cannot change chosen send week');
-  await p.$eval('[aria-label="Thứ Bảy gửi kế hoạch"]',e=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,'2026-12-11');e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
-  await p.waitForFunction(()=>document.body.textContent.includes('Ngày gửi kế hoạch phải là thứ Bảy'));
-  assert.match(await p.$eval('.kp-scope',e=>e.textContent),/14\/12\/2026/,'invalid send date leaves active work period intact');
-  console.log('PASS Saturday preparation, explicit send-week selection, independent month state, invalid date guard');await p.close();
+  assert.match(await p.$eval('.kp-scope',e=>e.textContent),/14\/12\/2026.*20\/12\/2026/,'independent month state');
+  console.log('PASS Saturday preparation, direct work-week selection, derived send date and independent month state');await p.close();
  }else if(process.env.PLANNING_LINK_ONLY){
   if(process.env.PLANNING_PREVIOUS_LINK){await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-previous-week]');}
   await p.click(process.env.PLANNING_PREVIOUS_LINK ? '[data-previous-week] tbody tr:first-child button:last-child' : '[data-planning-item="OLD/2025-PQ"] button:last-child');
@@ -181,8 +212,8 @@ try{
  assert.ok(await p.$eval('[data-previous-week] .kp-table-scroll',e=>e.scrollWidth>e.clientWidth && e.tabIndex===0),'table scrolls locally and is keyboard focusable');
  await p.$eval('[data-planning-page]',e=>e.scrollIntoView({block:'start'}));
  assert.deepEqual(errors,[]);
- await p.screenshot({path:'/home/admin1/VMP/.cpc1/planning-send-cancel-20261204/mobile.png',fullPage:true});
- await p.setViewport({width:1440,height:1000});await p.$eval('[data-planning-page]',e=>e.scrollIntoView({block:'start'}));await p.screenshot({path:'/home/admin1/VMP/.cpc1/planning-send-cancel-20261204/desktop.png',fullPage:true});await p.close();
+ await p.screenshot({path:'/home/admin1/VMP/.cpc1/planning-week-picker-20261205/mobile.png',fullPage:true});
+ await p.setViewport({width:1440,height:1000});await p.$eval('[data-planning-page]',e=>e.scrollIntoView({block:'start'}));await p.screenshot({path:'/home/admin1/VMP/.cpc1/planning-week-picker-20261205/desktop.png',fullPage:true});await p.close();
  const ro=await open(true);assert.equal(await ro.p.$$eval('[data-add-plan],[data-edit-plan],[data-cancel-plan],[data-restore-plan]',e=>e.length),0,'read-only has no write controls');await ro.p.close();
  failRead=true;const er=await open();await er.p.waitForFunction(()=>document.body.textContent.includes('Không tải được kế hoạch'));assert.equal(await er.p.$$eval('[data-add-plan]',e=>e.length),0,'error does not show stale tasks');await er.p.close();
  console.log('PASS planning browser month/week/backlog/save/reload/error/conflict/readonly/mobile (synthetic auth + API fixture)');

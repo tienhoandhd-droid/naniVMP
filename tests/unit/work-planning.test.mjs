@@ -217,3 +217,29 @@ test('Saturday send selection preserves the earliest supported work-week key', (
   assert.throws(()=>call('planningWeekFromSendDate','1999-12-18'));
   assert.equal(call('defaultPlanningSendDate','2200-12-31'),'2200-12-27');
 });
+
+test('direct work-week defaults retain Saturday preparation and derive the previous send date', () => {
+  for (const [day,start,end,send] of [
+    ['2026-12-04','2026-11-30','2026-12-06','2026-11-28'],
+    ['2026-12-05','2026-12-07','2026-12-13','2026-12-05'],
+    ['2026-12-06','2026-12-07','2026-12-13','2026-12-05'],
+    ['2026-12-07','2026-12-07','2026-12-13','2026-12-05'],
+    ['2026-12-26','2026-12-28','2027-01-03','2026-12-26'],
+    ['2000-01-01','2000-01-03','2000-01-09','2000-01-01'],
+    ['2200-12-31','2200-12-29','2201-01-04','2200-12-27'],
+  ]) {
+    const p=call('defaultPlanningWeek',day);
+    assert.deepEqual(p,{kind:'week',start,end});
+    assert.equal(call('planningSendDate',p),send);
+  }
+  assert.equal(call('planningSendDate',getPeriod('2000-01-01')),'1999-12-25');
+});
+
+test('a different destination week never borrows an existing plan version', () => {
+  const old=entry('a',{period_kind:'week',period_start:'2026-11-30',version:7});
+  assert.equal(call('planningEntryForPeriod',old,getPeriod('2026-12-03')),old);
+  assert.equal(call('planningEntryForPeriod',old,getPeriod('2026-12-09')),undefined);
+  assert.equal(call('planningEntryForPeriod',entry('a',{period_start:'2027-02-01'}),getPeriod('2027-02-01')),undefined);
+  const cancelled={...old,cancelled_at:'2026-12-01T00:00:00Z',version:8};
+  assert.equal(call('planningEntryForPeriod',cancelled,getPeriod('2026-12-03')).version,8);
+});

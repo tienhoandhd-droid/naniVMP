@@ -6,7 +6,7 @@ import { bangkokCalendarDate, isVmpComplete, vmpDeadlineDate } from '../lib/vmpD
 import ViewportDialog from '../components/ui/ViewportDialog.tsx';
 import { useRegisterDirtyState } from '../components/ui/DirtyStateProvider.tsx';
 import { fetchWorkPlanning, saveWorkPlan, cancelWorkPlan } from '../features/planning/planningApi.ts';
-import { buildPlanningBoard, getPlanningPeriod, STAGE_LABELS, planningStageDone, planningGroup, matchesPlanningFilters, previousPlanningWeek, defaultPlanningSendDate, planningWeekFromSendDate } from '../features/planning/planningModel.ts';
+import { buildPlanningBoard, getPlanningPeriod, STAGE_LABELS, planningStageDone, planningGroup, matchesPlanningFilters, previousPlanningWeek, defaultPlanningWeek, planningSendDate, planningEntryForPeriod } from '../features/planning/planningModel.ts';
 import type { PlanningEntry, PlanningKind, PlanningPeriod, PlanningSnapshot, PlanningStage, PlannedActivity } from '../features/planning/planningModel.ts';
 import '../features/planning/planning.css';
 const dateLabel = (day: string | null | undefined) => day ? day.split('-').reverse().join('/') : 'Chưa có hạn';
@@ -30,6 +30,12 @@ function usePlanningMutation() {
   };
   return {error, setError, saving, busy, run};
 }
+function WeekPicker({value, onChange, id, label}: {value: string; onChange: (day: string) => void; id: string; label: string}) {
+  const week = getPlanningPeriod('week', value);
+  return <label className="kp-week">{label}<input type="date" id={id} aria-label={label} aria-describedby={id + '-info'} min="2000-01-01" max="2200-12-31" value={value} onChange={e => {
+    if (e.target.value >= '2000-01-01' && e.target.value <= '2200-12-31') onChange(e.target.value);
+  }} /><small id={id + '-info'} className="kp-muted"><strong>{dateLabel(week.start)} – {dateLabel(week.end)}</strong> · Gửi thứ Bảy {dateLabel(planningSendDate(week))}</small></label>;
+}
 function PlanningForm({
   activity,
   entry,
@@ -48,6 +54,9 @@ function PlanningForm({
   onSaved: (entry: PlanningEntry) => void;
 }) {
   const today = bangkokCalendarDate(new Date());
+  const [targetAnchor, setTargetAnchor] = useState(anchor);
+  const target = getPlanningPeriod(period.kind, targetAnchor);
+  const selectedEntry = planningEntryForPeriod(entry, target);
   const initialDay = entry?.scheduled_on ?? (today >= period.start && today <= period.end ? today : period.start);
   const [day, setDay] = useState(initialDay);
   const [stage, setStage] = useState<PlanningStage>(entry?.stage ?? 'vmp');
@@ -57,7 +66,7 @@ function PlanningForm({
   const [assignee, setAssignee] = useState(initialAssignee);
   const [reason, setReason] = useState('');
   const {error, setError, saving, busy, run} = usePlanningMutation();
-  const dirty = objective !== (entry?.objective ?? '') || reason !== '' || day !== initialDay || stage !== (entry?.stage ?? 'vmp') || assignee !== initialAssignee;
+  const dirty = target.start !== period.start || objective !== (entry?.objective ?? '') || reason !== '' || day !== initialDay || stage !== (entry?.stage ?? 'vmp') || assignee !== initialAssignee;
   useRegisterDirtyState('work-planning-form', dirty);
   const close = () => {
     if (!busy.current) onClose();
@@ -65,32 +74,36 @@ function PlanningForm({
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (busy.current) return;
-    if (!objective.trim() || !reason.trim() || !assignee || day < period.start || day > period.end) {
+    if (!objective.trim() || !reason.trim() || !assignee || day < target.start || day > target.end) {
       setError('Điền đủ mục tiêu, người thực hiện, ngày trong kỳ và lý do.');
       return;
     }
     await run(() => saveWorkPlan({
         planItemId: activity.id,
         kind: period.kind,
-        anchor,
+        anchor: targetAnchor,
         scheduledOn: day,
         stage,
         objective,
         assigneeId: assignee,
-        expectedVersion: entry?.version ?? 0,
+        expectedVersion: selectedEntry?.version ?? 0,
         reason
     }), onSaved);
   };
-  return <ViewportDialog open title={entry?.cancelled_at ? 'Đưa lại vào kế hoạch VMP' : entry ? 'Sửa kế hoạch VMP' : 'Lập kế hoạch VMP'} icon={CalendarDays} maxWidth={620} dismissDisabled={saving} onRequestClose={close} footer={<><button type="button" className="kp-button" disabled={saving} onClick={close}>Hủy</button><button type="submit" form="planning-form" className="kp-button kp-primary" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu kế hoạch'}</button></>}>
+  return <ViewportDialog open title={selectedEntry?.cancelled_at ? 'Đưa lại vào kế hoạch VMP' : selectedEntry ? 'Sửa kế hoạch VMP' : 'Lập kế hoạch VMP'} icon={CalendarDays} maxWidth={620} dismissDisabled={saving} onRequestClose={close} footer={<><button type="button" className="kp-button" disabled={saving} onClick={close}>Hủy</button><button type="submit" form="planning-form" className="kp-button kp-primary" disabled={saving}>{saving ? 'Đang lưu…' : 'Lưu kế hoạch'}</button></>}>
   <form id="planning-form" className="kp-form" onSubmit={submit}>
    <p><strong>{activity.id}</strong><br />{title(activity)}<br />Hạn VMP gốc: {dateLabel(vmpDeadlineDate(activity))}</p>
-   <p className="kp-muted">{period.kind === 'month' ? 'Tháng' : 'Tuần'}: {dateLabel(period.start)} – {dateLabel(period.end)}.</p>
    <fieldset disabled={saving}>
+    {period.kind === 'week' ? <WeekPicker id="planning-target-week" label="Tuần thực hiện công việc" value={targetAnchor} onChange={value => {
+      const next = getPlanningPeriod('week', value);
+      setTargetAnchor(value); setDay(d => d >= next.start && d <= next.end ? d : next.start); setError('');
+    }} /> : <p className="kp-muted">Tháng: {dateLabel(period.start)} – {dateLabel(period.end)}</p>}
+    {entry && target.start !== period.start && <small>Kế hoạch tuần cũ giữ nguyên.</small>}
     <label htmlFor="planning-stage">Kết quả VMP cần đạt</label><select id="planning-stage" value={stage} onChange={e => setStage(e.target.value as PlanningStage)}>{Object.entries(STAGE_LABELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select>
     <label htmlFor="planning-objective">Mục tiêu cụ thể</label><textarea id="planning-objective" data-dialog-focus required maxLength={2000} rows={3} value={objective} onChange={e => setObjective(e.target.value)} placeholder="Ví dụ: hoàn tất báo cáo PQ để chốt VMP" />
     <label htmlFor="planning-assignee">Người thực hiện công việc</label><select id="planning-assignee" required value={assignee} onChange={e => setAssignee(e.target.value)}><option value="">Chọn người thực hiện</option>{entry && !snapshot.people.some(p => p.id === entry.assignee_id) && <option value={entry.assignee_id} disabled>{entry.assignee_name} (không còn hoạt động)</option>}{snapshot.people.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
     <small>Người thực hiện cần có quyền xem hạng mục. Phụ trách VMP gốc: {activity.owner || 'Chưa phân công'}.</small>
-    <label htmlFor="planning-day">Ngày dự kiến xong công việc</label><input id="planning-day" aria-describedby="planning-day-help" type="date" required min={period.start} max={period.end} value={day} onChange={e => setDay(e.target.value)} />
+    <label htmlFor="planning-day">Ngày dự kiến xong công việc</label><input id="planning-day" aria-describedby="planning-day-help" type="date" required min={target.start} max={target.end} value={day} onChange={e => setDay(e.target.value)} />
     <small id="planning-day-help">Ngày dự kiến xong việc trong kỳ, dùng theo dõi trễ lịch; giữ nguyên hạn VMP.</small>
     {vmpDeadlineDate(activity) && day > vmpDeadlineDate(activity)! && <p className="kp-warning">Ngày xử lý sau hạn VMP gốc; vẫn theo dõi quá hạn đến khi hoàn thành.</p>}
     <label htmlFor="planning-reason">Lý do lập / điều chỉnh kế hoạch</label><input id="planning-reason" required maxLength={1000} value={reason} onChange={e => setReason(e.target.value)} />
@@ -125,9 +138,8 @@ export default function PlanningPage({
   const today = bangkokCalendarDate(new Date());
   const [kind, setKind] = useState<PlanningKind>('month');
   const [monthAnchor, setMonthAnchor] = useState(today);
-  const [sendDate, setSendDate] = useState(() => defaultPlanningSendDate(today));
-  const [sendError, setSendError] = useState('');
-  const weekPeriod = useMemo(() => planningWeekFromSendDate(sendDate), [sendDate]);
+  const [weekAnchor, setWeekAnchor] = useState(() => defaultPlanningWeek(today).start);
+  const weekPeriod = useMemo(() => getPlanningPeriod('week', weekAnchor), [weekAnchor]);
   const anchor = kind === 'week' ? (weekPeriod.start < '2000-01-01' ? weekPeriod.end : weekPeriod.start) : monthAnchor;
   const [tab, setTab] = useState<'plan' | 'backlog'>('plan');
   const [group, setGroup] = useState('');
@@ -252,16 +264,10 @@ export default function PlanningPage({
               length: 12
             }, (_, i) => <option key={i} value={i + 1}>Tháng {i + 1}</option>)}</select></label><label>Năm<select aria-label="Năm kế hoạch" value={Number(anchor.slice(0, 4))} onChange={e => setMonthAnchor(`${e.target.value}-${monthAnchor.slice(5, 7)}-01`)}>{Array.from({
               length: 201
-            }, (_, i) => <option key={i} value={2000 + i}>{2000 + i}</option>)}</select></label></> : <label>Thứ Bảy gửi kế hoạch<input type="date" aria-label="Thứ Bảy gửi kế hoạch" aria-describedby="planning-send-help" min="1999-12-25" max="2200-12-31" value={sendDate} onChange={e => {
-          if (!e.target.value) return;
-          try { planningWeekFromSendDate(e.target.value); setSendDate(e.target.value); setSendError(''); }
-          catch (e) { setSendError(e instanceof Error ? e.message : 'Chọn ngày thứ Bảy hợp lệ.'); }
-        }} /></label>}
+            }, (_, i) => <option key={i} value={2000 + i}>{2000 + i}</option>)}</select></label></> : <WeekPicker id="planning-week" label="Tuần thực hiện" value={weekAnchor} onChange={setWeekAnchor} />}
 
   </div>
-  {kind === 'week' && <p id="planning-send-help" className="kp-muted">Thứ Bảy gửi trước cho tuần thứ Hai–Chủ nhật kế tiếp. Chọn thứ Bảy khác để đổi tuần xem.</p>}
-  {kind === 'week' && sendError && <p role="alert" className="kp-error">{sendError}</p>}
-  <p className="kp-scope">{kind === 'week' && <>Ngày gửi dự kiến {dateLabel(sendDate)} · </>}Kỳ làm việc {dateLabel(period.start)} – {dateLabel(period.end)}</p>
+  <p className="kp-scope">Kỳ làm việc {dateLabel(period.start)} – {dateLabel(period.end)}</p>
   {!snapshot && !error && <p role="status" className="kp-empty">Đang tải kế hoạch và việc tồn VMP…</p>}
   {error && <div role="alert" className="kp-error">Không tải được kế hoạch. {error} <button className="kp-button" onClick={() => setReload(n => n + 1)}>Thử lại</button></div>}
   {notice && <p role="status" className="kp-success">{notice}</p>}
@@ -293,6 +299,7 @@ export default function PlanningPage({
         }
       } : current);
       setEditing(null);
+      if (entry.period_kind === 'week') {setWeekAnchor(entry.period_start < '2000-01-01' ? '2000-01-01' : entry.period_start); setTab('plan');}
       setNotice('Đã lưu kế hoạch. Tiếp tục cập nhật tiến độ VMP khi thực hiện xong.');
     }} />}
  </section>;
