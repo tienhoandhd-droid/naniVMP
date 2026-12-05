@@ -9,6 +9,10 @@ import { fetchWorkPlanning, saveWorkPlan, cancelWorkPlan } from '../features/pla
 import { buildPlanningBoard, getPlanningPeriod, STAGE_LABELS, planningStageDone, planningGroup, matchesPlanningFilters, previousPlanningWeek, defaultPlanningWeek, planningSendDate, planningEntryForPeriod } from '../features/planning/planningModel.ts';
 import type { PlanningEntry, PlanningKind, PlanningPeriod, PlanningSnapshot, PlanningStage, PlannedActivity } from '../features/planning/planningModel.ts';
 import '../features/planning/planning.css';
+import PlanningExportActions from '../features/planning/PlanningExportActions.tsx';
+import {planningDepartments, planningArea} from '../features/planning/planningModel.ts';
+import {DEPTS} from '../constants/vmp.ts';
+const departmentLabel = (id: string) => DEPTS.find(d => d.id === id)?.name ?? id;
 const dateLabel = (day: string | null | undefined) => day ? day.split('-').reverse().join('/') : 'Chưa có hạn';
 const title = (a: Activity) => a.name || a.objName || a.obj;
 const noWork = <p className="kp-empty">Không có công việc theo bộ lọc.</p>;
@@ -144,6 +148,8 @@ export default function PlanningPage({
   const [tab, setTab] = useState<'plan' | 'backlog'>('plan');
   const [group, setGroup] = useState('');
   const [person, setPerson] = useState('');
+  const [department, setDepartment] = useState('');
+  const [area, setArea] = useState('');
   const [search, setSearch] = useState('');
   const [state, setState] = useState<{
     key: string;
@@ -190,7 +196,7 @@ export default function PlanningPage({
   const board = useMemo(() => snapshot ? buildPlanningBoard(snapshot.activities, snapshot.entries, period, today) : null, [snapshot, period, today]);
   const editable = canEdit && snapshot?.can_edit === true;
   const q = search.trim().toLocaleLowerCase('vi');
-  const filters = {group, person, search};
+  const filters = {group, person, search, department, area};
   const matches = (a: Activity, entry?: PlanningEntry) => matchesPlanningFilters(a, filters, entry);
   const previousPeriod = useMemo(() => kind === 'week' ? previousPlanningWeek(period) : null, [kind, period]);
   const previousBoard = useMemo(() => snapshot && previousPeriod
@@ -199,6 +205,8 @@ export default function PlanningPage({
   const monthPlans = board?.monthEntries.filter(p => matches(p.activity, p.entry)) ?? [];
   const previousPlans = previousBoard?.planned.filter(p => matches(p.activity, p.entry)) ?? [];
   const groups = useMemo(() => [...new Set(snapshot?.activities.map(planningGroup) ?? [])].sort((a,b) => a.localeCompare(b,'vi')), [snapshot]);
+  const departments = [...new Set(snapshot?.activities.flatMap(planningDepartments) ?? [])].sort((a,b)=>departmentLabel(a).localeCompare(departmentLabel(b),'vi'));
+  const areas = [...new Set(snapshot?.activities.map(planningArea) ?? [])].sort((a,b)=>a.localeCompare(b,'vi',{numeric:true}));
   const cancelled = board?.cancelled.filter(p => matches(p.activity, p.entry)) ?? [];
   const planned = board?.planned.filter(p => matches(p.activity, p.entry)) ?? [];
   const backlog = board?.backlog.filter(a => matches(a)) ?? [];
@@ -237,7 +245,7 @@ export default function PlanningPage({
   }
   function planTable(items: PlannedActivity[], label: string, mode: 'current' | 'month' | 'previous' | 'cancelled' = 'current') {
     return <PlanningTable label={label} headers={['Nhóm việc', 'Công việc / mục tiêu', 'Người thực hiện', 'Ngày dự kiến / hạn VMP', 'Tiến độ đã lưu', 'Thao tác']}>{items.map(p => <tr key={p.entry.id}>
-      <td>{planningGroup(p.activity)}</td><td>{workCell(p.activity)}<p className="kp-objective">{p.entry.objective}</p><small>{STAGE_LABELS[p.entry.stage]}</small></td>
+      <td>{planningGroup(p.activity)}<p className="kp-muted">{planningDepartments(p.activity).map(departmentLabel).join(', ')} · {planningArea(p.activity)}</p></td><td>{workCell(p.activity)}<p className="kp-objective">{p.entry.objective}</p><small>{STAGE_LABELS[p.entry.stage]}</small></td>
       <td><strong>{p.entry.assignee_name}</strong><p className="kp-muted">Phụ trách VMP: {p.activity.owner || 'Chưa phân công'}{p.activity.support ? ` · Hỗ trợ: ${p.activity.support}` : ''}</p></td>
       <td><strong>{dateLabel(p.entry.scheduled_on)}</strong><p className="kp-muted">Hạn VMP: {deadlineCell(p.activity)}</p></td>
       <td>{p.entry.cancelled_at && <span className="kp-badge">Đã bỏ khỏi kế hoạch</span>}<span className={`kp-badge ${p.stageDone ? 'kp-done' : ''}`}>{p.stageDone ? 'Đã đạt mục tiêu công việc' : 'Chưa đạt mục tiêu công việc'}</span>{completion(p.activity)}{!p.entry.cancelled_at && !p.stageDone && p.entry.scheduled_on < today && <span className="kp-badge kp-late">Trễ lịch xử lý</span>}</td>
@@ -273,7 +281,8 @@ export default function PlanningPage({
   {notice && <p role="status" className="kp-success">{notice}</p>}
   {snapshot && board && <>
    <div className="kp-stats"><div><strong>{board.planned.length}</strong><span>Việc đã lên lịch trong kỳ</span></div><div><strong>{board.planned.filter(p => p.stageDone).length}/{board.planned.length}</strong><span>Mục tiêu công việc đã đạt</span></div><div><strong>{board.planned.filter(p => isVmpComplete(p.activity)).length}/{board.planned.length}</strong><span>Hạng mục trong kế hoạch đã xong VMP</span></div><button type="button" onClick={() => setTab('backlog')}><strong>{board.backlog.length}</strong><span>Việc tồn cần rà soát</span></button></div>
-   <div className="kp-filters"><label>Nhóm việc<select aria-label="Lọc nhóm việc" value={group} onChange={e => setGroup(e.target.value)}><option value="">Tất cả nhóm việc</option>{groups.map(g => <option key={g} value={g}>{g}</option>)}</select></label><label>Người thực hiện<select aria-label="Lọc người thực hiện" value={person} onChange={e => setPerson(e.target.value)}><option value="">Tất cả trong phạm vi</option>{allPeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><label>Công việc<input type="search" aria-label="Tìm công việc" placeholder="Mã, tên công việc, mục tiêu…" value={search} onChange={e => setSearch(e.target.value)} /></label><button type="button" className="kp-button" disabled={!group && !person && !search} onClick={() => {setGroup('');setPerson('');setSearch('');}}>Xóa bộ lọc</button></div>
+   <div className="kp-filters"><label>Bộ phận<select aria-label="Lọc bộ phận" value={department} onChange={e=>setDepartment(e.target.value)}><option value="">Tất cả bộ phận</option>{departments.map(d=><option key={d} value={d}>{departmentLabel(d)}</option>)}</select></label><label>Khu vực<select aria-label="Lọc khu vực" value={area} onChange={e=>setArea(e.target.value)}><option value="">Tất cả khu vực</option>{areas.map(a=><option key={a} value={a}>{a}</option>)}</select></label><label>Nhóm việc<select aria-label="Lọc nhóm việc" value={group} onChange={e => setGroup(e.target.value)}><option value="">Tất cả nhóm việc</option>{groups.map(g => <option key={g} value={g}>{g}</option>)}</select></label><label>Người thực hiện<select aria-label="Lọc người thực hiện" value={person} onChange={e => setPerson(e.target.value)}><option value="">Tất cả trong phạm vi</option>{allPeople.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label><label>Công việc<input type="search" aria-label="Tìm công việc" placeholder="Mã, tên công việc, mục tiêu…" value={search} onChange={e => setSearch(e.target.value)} /></label><button type="button" className="kp-button" disabled={!group && !person && !search && !department && !area} onClick={() => {setGroup('');setPerson('');setSearch('');setDepartment('');setArea('');}}>Xóa bộ lọc</button></div>
+   {kind === 'week' && <PlanningExportActions snapshot={snapshot} period={period} filters={filters} />}
    {person && <p className="kp-muted">Kế hoạch lọc người được giao; việc cần lập lọc phụ trách/hỗ trợ VMP.</p>}
    {kind === 'week' && previousPeriod && <section className="kp-section" data-previous-week><h3>Kết quả tuần trước <span>{previousPlans.length}/{previousBoard?.planned.length ?? 0}</span></h3><p className="kp-muted">Tuần {dateLabel(previousPeriod.start)} – {dateLabel(previousPeriod.end)}. Tiến độ VMP/báo cáo hiện tại đã lưu, không phải trạng thái chốt cuối tuần.</p><p className="kp-result" role="status">Theo bộ lọc: {previousPlans.filter(p => p.stageDone).length}/{previousPlans.length} mục tiêu đã đạt · {previousPlans.filter(p => planningStageDone(p.activity, 'report')).length}/{previousPlans.length} báo cáo đã hoàn thành · {previousPlans.filter(p => isVmpComplete(p.activity)).length}/{previousPlans.length} VMP đã hoàn thành.</p>{previousPlans.length ? planTable(previousPlans, 'Kết quả tuần trước', 'previous') : noWork}</section>}
    {tab === 'plan' ? <>

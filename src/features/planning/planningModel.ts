@@ -1,4 +1,4 @@
-import type { Activity } from "../../types/domain.ts";
+import type { Activity, VmpDataset } from "../../types/domain.ts";
 import { isVmpComplete, vmpDeadlineDate } from "../../lib/vmpDeadlineModel.ts";
 import { wlIsDone } from "../../utils/helpers.ts";
 
@@ -158,8 +158,29 @@ export function buildPlanningBoard(
 export function planningGroup(activity: Activity): string {
   return activity.group?.trim() || 'Chưa phân nhóm';
 }
-export interface PlanningFilters { group: string; person: string; search: string }
+export const PLANNING_UNKNOWN = 'Chưa khai báo';
+export function planningDepartments(a: Activity): string[] {
+  const values = Array.isArray(a.depts) && a.depts.length ? a.depts : [a.dept];
+  const known = [...new Set(values.filter((v): v is string => typeof v === 'string' && !!v.trim() && v.trim() !== '—').map(v => v.trim()))];
+  return known.length ? known : [PLANNING_UNKNOWN];
+}
+export function planningArea(a: Activity): string {
+  return typeof a.area === 'string' && a.area.trim() && a.area !== '—' ? a.area.trim() : PLANNING_UNKNOWN;
+}
+/** Enrich metadata only; planning RPC remains the authority for scope and saved progress. */
+export function enrichPlanningMetadata(activities: Activity[], dashboard: Pick<VmpDataset, 'activities' | 'objects'>): Activity[] {
+  const byId = new Map(dashboard.activities.map(a => [a.id, a]));
+  const objects = new Map(dashboard.objects.map(o => [o.code, o]));
+  return activities.map(a => {
+    const meta = byId.get(a.id), object = meta ? objects.get(a.obj) : undefined;
+    return {...a, group: meta?.group ?? a.group, depts: meta?.depts ?? a.depts,
+      dept: meta?.dept ?? object?.dept ?? a.dept, area: object?.area ?? meta?.area ?? a.area};
+  });
+}
+export interface PlanningFilters { group: string; person: string; search: string; department?: string; area?: string }
 export function matchesPlanningFilters(activity: Activity, filters: PlanningFilters, entry?: PlanningEntry): boolean {
+  if (filters.department && !planningDepartments(activity).includes(filters.department)) return false;
+  if (filters.area && planningArea(activity) !== filters.area) return false;
   if (filters.group && planningGroup(activity) !== filters.group) return false;
   if (filters.person && (entry ? entry.assignee_id !== filters.person
     : ![activity._raw?.owner_person_id, activity._raw?.support_person_id].includes(filters.person))) return false;

@@ -1,5 +1,5 @@
 import { fetchVmpDataFromSupabase } from '../../lib/supabaseData.ts';
-import { getPlanningPeriod, previousPlanningWeek } from './planningModel.ts';
+import { getPlanningPeriod, previousPlanningWeek, enrichPlanningMetadata } from './planningModel.ts';
 import { supabase } from '../../lib/supabaseClient.ts';
 import type { PlanningEntry, PlanningKind, PlanningSnapshot, PlanningStage } from './planningModel.ts';
 export interface SaveWorkPlanInput {
@@ -47,15 +47,15 @@ export async function fetchWorkPlanning(kind: PlanningKind, anchor: string): Pro
     previous ? fetchPlanningPeriod('week', previous.end) : Promise.resolve(null),
   ]);
   const years = [...new Set(snapshot.activities.map(a => a.year).filter((year): year is number => Number.isInteger(year)))];
-  const groups = new Map<string, string | null | undefined>();
+  let activities = snapshot.activities;
   // Keep supplemental year reads sequential; never extend the planning scope with their rows.
   for (const year of years) {
     const dashboard = await fetchVmpDataFromSupabase(year);
-    dashboard.activities.forEach(a => groups.set(a.id, a.group));
+    activities = enrichPlanningMetadata(activities, dashboard);
   }
   return {
     ...snapshot,
-    activities: snapshot.activities.map(a => ({ ...a, group: groups.has(a.id) ? groups.get(a.id) : a.group })),
+    activities,
     previousEntries: previousSnapshot?.entries ?? [],
   };
 }

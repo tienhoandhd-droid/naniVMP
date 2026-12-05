@@ -11,7 +11,7 @@
  *   1. CSS entry (index-*.css)        ≤ 200KB   (hiện ~180KB)
  *   2. JS đường găng gzip             ≤ 220KB   (index + vendor-react +
  *      vendor-supabase; hiện ~193KB. exceljs/three lazy — không tính)
- *   3. Tổng dist/                     ≤ 6MiB + 32KiB (màn kế hoạch lazy 03/12/2026)
+ *   3. Tổng dist/                     ≤ 6MiB + 128KiB (kế hoạch + xuất file Unicode 05/12/2026)
  *   4. PNG trong dist/                = 1       (chỉ logo-cpc1hn.png 35KB;
  *      tranh Ngư đồ phải là .webp, PNG nguồn ở designs/art-goc/)
  * ===================================================================== */
@@ -34,7 +34,11 @@ function* duyet(dir) {
 
 // 03/12/2026: add one lazy planning screen (~20KiB JS + 5KiB CSS), plus
 // the prior-year progress bridge. Keep critical-path budgets unchanged.
-const MAX_DIST_BYTES = 6 * KB * KB + 32 * KB;
+// 05/12: +96KiB for requested offline XLSX/PDF exports: standalone Vietnamese
+// TTF <=50KiB + lazy report/workbook/download/UI code + OFL notice. Reuse the
+// existing ExcelJS and cloud-pdf engine; critical-path budgets stay unchanged.
+const MAX_DIST_BYTES = 6 * KB * KB + 128 * KB;
+let exportFont = 0, exportJs = 0;
 let planningJs = null;
 let planningCss = null;
 let tongDist = 0;
@@ -46,6 +50,8 @@ const GANG_RE = /^(index|vendor-react|vendor-supabase)-[\w-]+\.js$/;
 for (const f of duyet(DIST)) {
   const st = statSync(f);
   tongDist += st.size;
+  if (f.endsWith('VMPExport-Regular.ttf')) exportFont = st.size;
+  if (/planning(?:ExportModel|Download|Workbook)-[^/]+\.js$/.test(f)) exportJs += gzipSync(readFileSync(f)).length;
   const ten = f.split(/[\\/]/).pop();
   if (/^PlanningPage-[\w-]+\.js$/.test(ten)) planningJs = gzipSync(readFileSync(f)).length;
   if (/^PlanningPage-[\w-]+\.css$/.test(ten)) planningCss = st.size;
@@ -65,9 +71,12 @@ const gangGzip = jsGang.reduce((s, [, b]) => s + b, 0);
 bao(jsGang.length >= 3 && gangGzip <= 220 * KB,
   `JS đường găng gzip (${jsGang.map(([t]) => t.split("-")[0]).join("+")}): ${(gangGzip / KB).toFixed(1)}KB (ngân sách 220KB)`);
 
-bao(tongDist <= MAX_DIST_BYTES, `Tổng dist: ${(tongDist / KB / KB).toFixed(2)}MiB (ngân sách 6MiB + 32KiB kế hoạch)`);
+bao(tongDist <= MAX_DIST_BYTES, `Tổng dist: ${(tongDist / KB / KB).toFixed(2)}MiB (ngân sách 6MiB + 128KiB kế hoạch/xuất file)`);
 bao(planningJs !== null && planningJs <= 12 * KB, `JS kế hoạch lazy gzip: ${((planningJs ?? 0) / KB).toFixed(1)}KB (ngân sách 12KB)`);
 bao(planningCss !== null && planningCss <= 8 * KB, `CSS kế hoạch lazy: ${((planningCss ?? 0) / KB).toFixed(1)}KB (ngân sách 8KB)`);
+
+bao(exportFont > 0 && exportFont <= 50 * KB, `Font PDF tiếng Việt: ${(exportFont / KB).toFixed(1)}KB (ngân sách 50KB)`);
+bao(exportJs > 0 && exportJs <= 12 * KB, `JS xuất kế hoạch lazy gzip: ${(exportJs / KB).toFixed(1)}KB (ngân sách 12KB)`);
 
 bao(png.length === 1 && png[0] === "logo-cpc1hn.png",
   `PNG trong dist: ${png.join(", ") || "(không có)"} (chỉ được logo-cpc1hn.png)`);

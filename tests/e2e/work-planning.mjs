@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,mkdtempSync,readdirSync,unlinkSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import ExcelJS from 'exceljs';
+import {PDFDocument} from 'pdf-lib';
 import puppeteer from 'puppeteer-core';
 import {CHROME,CHROME_GL_ARGS} from './chrome-path.mjs';
 import {caiGiaLap,nhetPhien} from './gia-lap-supabase.mjs';
@@ -16,7 +20,7 @@ const activities=[
 const people=[{id:'81000000-0000-4000-8000-000000000001',name:'QA A'}];
 const previousEntries=[{id:'previous-done',plan_item_id:'DONE/2025',period_kind:'week',period_start:'2026-11-23',scheduled_on:'2026-11-27',stage:'report',objective:'Chốt báo cáo tuần trước',assignee_id:people[0].id,assignee_name:'QA A',version:1},{id:'previous-open',plan_item_id:'OLD/2025-PQ',period_kind:'week',period_start:'2026-11-23',scheduled_on:'2026-11-26',stage:'report',objective:'Báo cáo còn thiếu',assignee_id:people[0].id,assignee_name:'QA A',version:1}];
 activities[3].actReport='2026-11-27';
-activities.forEach(a=>{a._raw.owner_person_id=people[0].id;});
+activities.forEach(a=>{a._raw.owner_person_id=people[0].id;if(process.env.PLANNING_EXPORT){a.dept=a.id==='DONE/2025'?'qc':'cd';a.depts=[a.dept];a.area=a.id==='DONE/2025'?'C2':'C1';}});
 let failCancel=false, conflictCancel=false;
 let entries=[], failSave=false, failRead=false, conflict=false, rightsRevoked=false, failYearRead=false;
 const click=async(p,text)=>{const ok=await p.evaluate(t=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()===t);if(b){b.click();return true;}return false;},text);assert.ok(ok,`button ${text}`);};
@@ -38,7 +42,7 @@ async function open(readonly=false){
   const rightsPayload=k.rpc_my_editable_progress_rights;
   k.rpc_my_editable_progress_rights=()=>rightsRevoked?{ok:true,rights:[]}:rightsPayload;
   const canonicalOld={...dash.activities[0],...activities[0],version:7,canonical_deadline:'2025-12-31',days_left:-337,status_as_of:'2026-12-03',_raw:{...dash.activities[0]._raw,...activities[0]._raw,version:7,tt_de_cuong:'not_started',tt_tham_dinh:'not_started',tt_bao_cao:'not_started',tt_vmp:'not_started',ngay_de_cuong:null,ngay_tham_dinh:null,ngay_bao_cao:null,ngay_vmp:null}};
-  k.rpc_get_vmp_dashboard_v2=args=>args.p_year===2025&&failYearRead?null:{...dash,year:args.p_year,authorization_revision:rightsRevoked?'8':'7',activities:activities.filter(a=>a.year===args.p_year).map(a=>({...dash.activities[0],...a,...(a.id==='OLD/2025-PQ'?canonicalOld:{}),group:a.id==='UNDATED/2026'?null:'Hệ thống'}))};
+  k.rpc_get_vmp_dashboard_v2=args=>args.p_year===2025&&failYearRead?null:{...dash,...(process.env.PLANNING_EXPORT?{objects:activities.map(a=>({code:a.obj,dept:a.dept,area:a.area,name:a.name}))}:{}),year:args.p_year,authorization_revision:rightsRevoked?'8':'7',activities:activities.filter(a=>a.year===args.p_year).map(a=>({...dash.activities[0],...a,...(a.id==='OLD/2025-PQ'?canonicalOld:{}),group:a.id==='UNDATED/2026'?null:'Hệ thống'}))};
   k.rpc_update_progress=args=>{
    assert.equal(args.p_validation_code,'OLD/2025-PQ');
    if(args.p_expected_version!==canonicalOld.version)return {ok:false,code:'version_conflict',error:'Phiên bản đã thay đổi'};
@@ -76,7 +80,26 @@ async function fill(p){
 }
 try{
  const {p,errors}=await open();
- if(process.env.PLANNING_PICK_TARGET){
+ if(process.env.PLANNING_EXPORT){
+  const dir=mkdtempSync(join(tmpdir(),'vmp-planning-export-'));const cdp=await p.createCDPSession();await cdp.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:dir});
+  const download=async(ext,action)=>{for(const f of readdirSync(dir).filter(f=>f.endsWith(ext)))unlinkSync(join(dir,f));const before=new Set(readdirSync(dir));await action();for(let i=0;i<200;i++){const file=readdirSync(dir).find(f=>f.endsWith(ext)&&!before.has(f));if(file)return join(dir,file);await new Promise(r=>setTimeout(r,50));}throw Error('No '+ext+' download');};
+  entries=[{id:'this-week',plan_item_id:'NEW/2026-PQ',period_kind:'week',period_start:'2026-11-30',scheduled_on:'2026-12-04',stage:'report',objective:'Kế hoạch gửi Cơ điện',assignee_id:people[0].id,assignee_name:'QA A',version:1}];
+  await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-previous-week]');
+  await p.select('[aria-label="Lọc bộ phận"]','cd');await p.select('[aria-label="Lọc khu vực"]','C1');
+  const file=await download('.xlsx',()=>click(p,'Xuất Excel'));const wb=new ExcelJS.Workbook();await wb.xlsx.readFile(file);assert.deepEqual(wb.worksheets.map(s=>s.name),['Tổng quan','Kế hoạch tuần','Kết quả tuần trước']);assert.match(wb.getWorksheet('Kế hoạch tuần').getCell('A7').value,/NEW\/2026-PQ/);assert.match(wb.getWorksheet('Kết quả tuần trước').getCell('A7').value,/OLD\/2025-PQ/);assert.equal(wb.getWorksheet('Kết quả tuần trước').getCell('H7').value,'Chưa bố trí tuần này');assert.doesNotMatch(JSON.stringify(wb.model),/Hồ sơ đã xong/);assert.equal(wb.getWorksheet('Tổng quan').getCell('B8').value,1);
+  await p.evaluate(()=>{const original=window.fetch;window.fetch=(...args)=>String(args[0]).includes('VMPExport-Regular')?Promise.reject(Error('font temporarily unavailable')):original(...args);window.__restoreExportFetch=()=>{window.fetch=original;};});
+  await click(p,'Xuất PDF');await p.waitForFunction(()=>document.querySelector('[data-export-error]'));assert.equal(readdirSync(dir).some(f=>f.endsWith('.pdf')),false);await p.evaluate(()=>window.__restoreExportFetch());
+  const pdf=await download('.pdf',()=>click(p,'Xuất PDF'));const document=await PDFDocument.load(readFileSync(pdf));assert.equal(document.getPageCount(),2);assert.match(document.getTitle(),/30\/11\/2026/);
+  for(const f of readdirSync(dir).filter(f=>f.endsWith('.pdf')))unlinkSync(join(dir,f));
+  await p.evaluate(()=>{const original=window.fetch;window.__releaseExport=null;window.fetch=(...args)=>String(args[0]).includes('VMPExport-Regular')?new Promise((resolve,reject)=>{window.__releaseExport=()=>original(...args).then(resolve,reject);}):original(...args);window.__restoreExportFetch=()=>{window.fetch=original;};});
+  await click(p,'Xuất PDF');await p.waitForFunction(()=>!!window.__releaseExport);await p.select('[aria-label="Lọc khu vực"]','C2');await p.evaluate(()=>{window.__releaseExport();delete window.__releaseExport;window.__restoreExportFetch();});await new Promise(r=>setTimeout(r,600));assert.equal(readdirSync(dir).some(f=>f.endsWith('.pdf')),false,'changing scope cancels stale export download');await p.select('[aria-label="Lọc khu vực"]','C1');
+  await p.evaluate(()=>{const original=window.fetch;window.__releaseExport=null;window.fetch=(...args)=>String(args[0]).includes('VMPExport-Regular')?new Promise((resolve,reject)=>{window.__releaseExport=()=>original(...args).then(resolve,reject);}):original(...args);window.__restoreExportFetch=()=>{window.fetch=original;};});
+  await click(p,'Xuất PDF');await p.waitForFunction(()=>!!document.querySelector('.kp-export[aria-busy="true"]'));assert.equal(await p.$$eval('.kp-export button',es=>es.every(e=>e.disabled)),true,'both actions disabled during generation');await p.waitForFunction(()=>!!window.__releaseExport);await click(p,'Kế hoạch tháng');await p.waitForSelector('.kp-export',{hidden:true});await p.evaluate(()=>{window.__releaseExport();delete window.__releaseExport;window.__restoreExportFetch();});await new Promise(r=>setTimeout(r,600));assert.equal(readdirSync(dir).some(f=>f.endsWith('.pdf')),false,'unmount cancels stale export download');await click(p,'Kế hoạch tuần');await p.waitForSelector('.kp-export');
+  await p.type('[aria-label="Tìm công việc"]','không tồn tại');const emptyFile=await download('.xlsx',()=>click(p,'Xuất Excel'));const empty=new ExcelJS.Workbook();await empty.xlsx.readFile(emptyFile);assert.match(empty.getWorksheet('Kết quả tuần trước').getCell('A7').value,/Không có công việc/);
+  await click(p,'Xóa bộ lọc');await p.setViewport({width:390,height:844});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1),false);assert.ok(await p.$('[aria-label="Lọc bộ phận"]'));
+  const {p:read}=await open(true);await click(read,'Kế hoạch tuần');await read.waitForSelector('[data-previous-week]');await click(read,'Xuất Excel');await read.waitForFunction(()=>document.body.textContent.includes('Đã xuất Excel'));assert.equal(await read.$$eval('[data-edit-plan]',es=>es.length),0);await read.close();
+  assert.deepEqual(errors,[]);console.log('PASS planning export: scoped department/area Excel+PDF downloads, previous completion/carryover, font failure/retry, empty, readonly/mobile');await p.close();
+ }else if(process.env.PLANNING_PICK_TARGET){
   entries=[{id:'existing-target',plan_item_id:'OLD/2025-PQ',period_kind:'week',period_start:'2026-12-14',scheduled_on:'2026-12-16',stage:'report',objective:'Giữ kế hoạch tuần cũ',assignee_id:people[0].id,assignee_name:'QA A',version:4}];
   await click(p,'Kế hoạch tuần');await p.waitForSelector('[data-month-plans]');
   await p.click('[data-planning-item="OLD/2025-PQ"] [data-add-plan]');await p.waitForSelector('#planning-objective');await fill(p);

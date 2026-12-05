@@ -1,0 +1,13 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import ExcelJS from 'exceljs';
+const api=await import('../../src/features/planning/planningWorkbook.ts').catch(e=>{if(e.code==='ERR_MODULE_NOT_FOUND')return {};throw e;});
+const report={period:'30/11/2026 – 06/12/2026',sendDate:'28/11/2026',filters:'Bộ phận: Cơ điện · Khu vực: C1',generatedAt:'12:00 05/12/2026',note:'Tiến độ hiện tại đã lưu; không phải chốt cuối tuần.',stats:{current:1,previous:1,achieved:0,unfinished:1,unscheduled:1},headers:['Công việc / mục tiêu','Bộ phận / khu vực','Người thực hiện','Ngày dự kiến','Giai đoạn','Mục tiêu','Báo cáo / VMP','Theo dõi tiếp'],sections:[{title:'Kế hoạch tuần',period:'30/11/2026 – 06/12/2026',rows:[{id:'A',cells:['=HYPERLINK("https://evil")','Cơ điện\nC1','An','04/12/2026','Báo cáo','Chưa đạt','Báo cáo chưa hoàn thành\nVMP chưa hoàn thành','Cần thực hiện'],attention:false}]},{title:'Kết quả tuần trước',period:'23/11/2026 – 29/11/2026',rows:[{id:'B',cells:['Việc cũ tiếng Việt '+'nội dung dài '.repeat(150),'Cơ điện\nC1','Bình','27/11/2026','Báo cáo','Chưa đạt','Chưa hoàn thành','Chưa bố trí tuần này'],attention:true}]}]};
+test('real XLSX preserves filtered metadata, independent sheets, literal user strings and professional print/table formatting',async()=>{
+ assert.equal(typeof api.buildPlanningWorkbook,'function');const buffer=await api.buildPlanningWorkbook(report);const wb=new ExcelJS.Workbook();await wb.xlsx.load(buffer);
+ assert.deepEqual(wb.worksheets.map(s=>s.name),['Tổng quan','Kế hoạch tuần','Kết quả tuần trước']);
+ const sheet=wb.getWorksheet('Kế hoạch tuần');assert.equal(sheet.getCell('A7').value,report.sections[0].rows[0].cells[0]);assert.equal(sheet.getCell('A7').type,ExcelJS.ValueType.String);assert.equal(sheet.views[0].ySplit,6);assert.equal(sheet.autoFilter,'A6:H7');assert.equal(sheet.pageSetup.orientation,'landscape');assert.equal(sheet.pageSetup.printTitlesRow,'1:6');assert.ok(sheet.getRow(6).font.bold);assert.equal(sheet.getCell('A7').alignment.wrapText,true);assert.match(sheet.getCell('A4').value,/Cơ điện.*C1/);assert.equal(wb.getWorksheet('Kết quả tuần trước').getCell('H7').value,'Chưa bố trí tuần này');assert.ok(wb.getWorksheet('Kết quả tuần trước').rowCount>7,'long text continued rather than truncated to Excel row height cap');
+});
+test('empty XLSX is readable and explains absence instead of fabricating tasks',async()=>{
+ assert.equal(typeof api.buildPlanningWorkbook,'function');const empty=structuredClone(report);empty.sections.forEach(s=>s.rows=[]);const wb=new ExcelJS.Workbook();await wb.xlsx.load(await api.buildPlanningWorkbook(empty));assert.match(String(wb.getWorksheet('Kế hoạch tuần').getCell('A7').value),/Không có công việc/);
+});

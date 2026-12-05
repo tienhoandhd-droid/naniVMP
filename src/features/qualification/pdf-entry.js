@@ -4,4 +4,6 @@
 import { renderPdf } from './pdf.js';
 import { renderGasPdf } from './gas-pdf.js';
 
-window.CPC1Pdf = { renderPdf, renderGasPdf };
+import {renderPlanningPdf} from '../planning/planning-pdf.js';
+
+window.CPC1Pdf = { renderPdf, renderGasPdf, renderPlanningPdf };

@@ -144,6 +144,7 @@ jobs:
             node tests/e2e/dashboard-session-load.mjs &&
             node tests/e2e/qualification-run-workspace.mjs &&
             node tests/e2e/qualification-summary.mjs &&
+            PLANNING_EXPORT=1 VMP_E2E_URL=http://127.0.0.1:4173/ node tests/e2e/work-planning.mjs &&
             node tests/e2e/qualification-entry-paste.mjs &&
             node tests/e2e/qualification-point-remarks.mjs &&
             CPC1_REMARKS_PUBLIC_ROOT="$PWD/dist" node tests/e2e/qualification-point-remarks.mjs &&
