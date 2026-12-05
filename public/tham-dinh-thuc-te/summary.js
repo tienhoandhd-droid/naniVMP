@@ -27,7 +27,7 @@
         button.append(node('strong',area),node('span',`${group.complete}/${group.total} phép đo đã đủ`),bar,node('small',`${group.missing} còn thiếu · ${group.fail} không đạt · ${group.unknown} chưa đối chiếu`));
         button.addEventListener('click',()=>{$('area').value=current.area===area?'':area;render();});return button;
       }));
-      $('count').textContent=`${selected.length} kết quả chỉ tiêu · ${sum.total} phép đo · ${sum.points} điểm lấy mẫu`;
+      $('count').textContent=`${sum.total} chỉ tiêu · ${sum.total} phép đo · ${sum.points} điểm lấy mẫu`;
       const body=$('table').querySelector('tbody');body.replaceChildren(...selected.map(row=>{
         const tr=node('tr',null,{'data-state':row.state});
         const point=node('td',null);point.append(node('strong',row.point),node('small',row.name));
