@@ -42,14 +42,7 @@ export const CLS = {
 };
 
 // ======================== DEPARTMENTS ========================
-export const DEPTS = [
-  { id: "xsx", name: "Xưởng sản xuất", short: "XSX" },
-  { id: "cd", name: "Cơ điện", short: "CĐ" },
-  { id: "kho", name: "Kho", short: "Kho" },
-  { id: "qc", name: "QC – Kiểm nghiệm", short: "QC" },
-  { id: "rd", name: "RD – Nghiên cứu phát triển", short: "RD" },
-  { id: "qa", name: "QA – QLCL", short: "QA" },
-];
+export { DEPTS } from "./departments.ts";
 
 export const DEPT_DEEP = { xsx: C.pinkText, cd: C.skyText, kho: C.marigoldText, qc: C.mintText, rd: C.raspText, qa: C.lavText };
 export const DEPT_COLOR = { xsx: C.pink, cd: C.sky, kho: C.marigold, qc: C.mint, rd: C.rasp, qa: C.lav };

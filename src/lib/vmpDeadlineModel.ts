@@ -1,5 +1,5 @@
 import type { Activity } from "../types/domain.ts";
-import { wlIsDone } from "../utils/helpers.ts";
+import { wlIsDone } from "../utils/workloadStatus.ts";
 import { ngayLichBangkok, tinhTrangHan } from "./hanChot.ts";
 
 export type VmpDeadlineKind = "done" | "missing" | "overdue" | "today" | "soon" | "future";

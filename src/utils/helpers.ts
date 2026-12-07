@@ -3,6 +3,9 @@
  * ===================================================================== */
 import { DEP_DAYS, SOON_DAYS, vmpToday, PROG } from "../constants/vmp.ts";
 import { tinhTrangHan } from "../lib/hanChot.ts";
+import { wlIsDone, wlIsNegative as _neg } from "./workloadStatus.ts";
+
+export { wlIsDone } from "./workloadStatus.ts";
 
 // ======================== DATE HELPERS ========================
 import type { Activity, AlertInfo, Milestones, VmpObject } from "../types/domain.ts";
@@ -125,21 +128,7 @@ function isoLocal(d: Date): string {
 }
 
 // ======================== STATUS HELPERS ========================
-// QUAN TRỌNG: nhận diện CẢ chữ tiếng Việt (Google Sheet) LẪN giá trị enum của
-// Supabase. Bảng vmp_plan_items dùng kiểu phase_status =
-//   not_started | in_progress | completed | overdue
-// nên RPC trả về _raw.tt_* là các chuỗi tiếng Anh này. Nếu chỉ khớp tiếng Việt
-// thì "completed" sẽ KHÔNG được coi là hoàn thành → sai tỷ lệ hồ sơ, sai giai đoạn.
-const RE_NEG  = /\b(chưa|chua|không|khong)\b|^\s*(chưa|chua|không|khong)|not[_\s-]?started/;
-const RE_DONE = /hoàn thành|hoan thanh|done|đạt|dat|complete|completed|✓|✔|100|xong/;
 const RE_PROG = /đang|dang|progress|in[_\s-]?progress|thực hiện|thuc hien|wip/;
-
-const _neg = (v: unknown): boolean => RE_NEG.test(String(v == null ? "" : v).toLowerCase());
-
-export const wlIsDone = (v: unknown): boolean => {
-  const s = String(v == null ? "" : v).toLowerCase();
-  return !_neg(v) && RE_DONE.test(s);
-};
 
 // "Không tiến hành / Không thực hiện" = hạng mục BỎ, sẽ không làm → không tính
 // ngày công & hồ sơ. Phân biệt với "Chưa …" (chưa làm nhưng SẼ làm → vẫn tính).

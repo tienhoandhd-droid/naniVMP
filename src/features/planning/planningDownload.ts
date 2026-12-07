@@ -8,7 +8,7 @@ function loadPdf(): Promise<PdfRenderer> {
     const script=document.createElement('script');
     const fail=()=>{script.remove();reject(new Error('Không tải được bộ xuất PDF. Kiểm tra kết nối và thử lại.'));};
     const timer=setTimeout(fail,20000);
-    script.src=new URL('tham-dinh-thuc-te/cloud-pdf.js?v=planning-20261205',document.baseURI).href;
+    script.src=new URL('tham-dinh-thuc-te/cloud-pdf.js?v=planning-20261207',document.baseURI).href;
     script.onload=()=>{clearTimeout(timer);const render=(window as PdfWindow).CPC1Pdf?.renderPlanningPdf;render?resolve(render):fail();};
     script.onerror=()=>{clearTimeout(timer);fail();};document.head.append(script);
   }).catch(error=>{pdfLoad=undefined;throw error;});

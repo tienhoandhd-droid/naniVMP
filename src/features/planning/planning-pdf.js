@@ -1,10 +1,11 @@
 import {PDFDocument,rgb} from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 const W=841.89,H=595.28,M=28,LINE=12,SIZE=8.2;
-const widths=[205,102,83,62,65,54,117,97].map(n=>n*(W-2*M)/785);
+const weights=[150,78,75,75,66,52,90,64,80,65,82];
 const navy=rgb(.09,.22,.30),teal=rgb(.08,.42,.39),gray=rgb(.38,.45,.49),white=rgb(1,1,1);
 /** Unicode PDF with bounded cells; every line continues onto subsequent pages. */
 export async function renderPlanningPdf(report,fontBytes){
+ const widths=weights.slice(0,report.headers.length).map(n=>n*(W-2*M)/weights.slice(0,report.headers.length).reduce((a,b)=>a+b,0));
  const pdf=await PDFDocument.create();pdf.registerFontkit(fontkit);
  const font=await pdf.embedFont(fontBytes,{subset:true});
  const supported=new Set(font.getCharacterSet());
@@ -38,8 +39,11 @@ export async function renderPlanningPdf(report,fontBytes){
  }
  function tableHeader(section){
   if(y<85)newPage(section);
-  const h=36;page.drawRectangle({x:M,y:y-h,width:W-2*M,height:h,color:teal});let x=M;
-  report.headers.forEach((label,i)=>{wrap(label,widths[i]-12,8).forEach((line,j)=>text(line,x+6,y-13-j*11,8,white));x+=widths[i];});y-=h;
+  const labels=report.headers.map((label,i)=>wrap(label,widths[i]-12,8));
+  const h=Math.max(36,14+11*Math.max(...labels.map(lines=>lines.length)));
+  if(y-h<54)newPage(section);
+  page.drawRectangle({x:M,y:y-h,width:W-2*M,height:h,color:teal});let x=M;
+  labels.forEach((lines,i)=>{lines.forEach((line,j)=>text(line,x+6,y-13-j*11,8,white));x+=widths[i];});y-=h;
  }
  for(const section of report.sections){
   newPage(section);

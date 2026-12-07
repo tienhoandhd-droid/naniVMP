@@ -1,6 +1,6 @@
 import type { PlanningReport } from './planningExportModel.ts';
 const navy = '17384D', teal = '146C64', amber = 'FFF1D6';
-const widths = [48, 25, 23, 17, 18, 16, 27, 32];
+const widths = [48, 25, 23, 17, 18, 16, 27, 30.57, 18.57, 27.14, 27.43];
 /** Split by actual Excel wrap width; continue long cells before Excel's 409pt row limit. */
 function lines(text: string, width: number): string[] {
   return text.split('\n').flatMap(part => {
@@ -22,10 +22,10 @@ export async function buildPlanningWorkbook(report: PlanningReport): Promise<Arr
     const ws=wb.addWorksheet(section.title,{views:[{state:'frozen',ySplit:6}],pageSetup:{orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:6',margins:{left:.25,right:.25,top:.4,bottom:.4,header:.15,footer:.15}}});
     ws.columns=widths.map(width=>({width}));
     const top=[`VMP · ${section.title.toLocaleUpperCase('vi')}`,section.period,`Xuất lúc: ${report.generatedAt} (UTC+7) · Thứ Bảy gửi: ${report.sendDate}`,report.filters,report.note];
-    top.forEach((text,i)=>{ws.mergeCells(i+1,1,i+1,8);const cell=ws.getCell(i+1,1);cell.value=text;cell.alignment={wrapText:true,vertical:'middle'};cell.font={name:'Calibri',size:i===0?17:10,bold:i===0,color:{argb:i===0?'FFFFFF':navy}};ws.getRow(i+1).height=[34,25,25,36,52][i];});
+    top.forEach((text,i)=>{ws.mergeCells(i+1,1,i+1,report.headers.length);const cell=ws.getCell(i+1,1);cell.value=text;cell.alignment={wrapText:true,vertical:'middle'};cell.font={name:'Calibri',size:i===0?17:10,bold:i===0,color:{argb:i===0?'FFFFFF':navy}};ws.getRow(i+1).height=[34,25,25,36,52][i];});
     ws.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:navy}};
-    ws.addRow(report.headers);ws.getRow(6).font={name:'Calibri',size:11,bold:true,color:{argb:'FFFFFF'}};ws.getRow(6).fill={type:'pattern',pattern:'solid',fgColor:{argb:teal}};ws.getRow(6).height=32;ws.getRow(6).alignment={wrapText:true,vertical:'middle'};
-    if(!section.rows.length) {ws.mergeCells('A7:H7');ws.getCell('A7').value='Không có công việc theo bộ lọc.';ws.getRow(7).height=30;}
+    ws.addRow(report.headers);ws.getRow(6).font={name:'Calibri',size:11,bold:true,color:{argb:'FFFFFF'}};ws.getRow(6).fill={type:'pattern',pattern:'solid',fgColor:{argb:teal}};ws.getRow(6).height=48;ws.getRow(6).alignment={wrapText:true,vertical:'middle'};
+    if(!section.rows.length) {ws.mergeCells(7,1,7,report.headers.length);ws.getCell('A7').value='Không có công việc theo bộ lọc.';ws.getRow(7).height=30;}
     section.rows.forEach((item,index)=>{
       const parts=item.cells.map((text,i)=>lines(text,widths[i]-3));const count=Math.max(...parts.map(p=>p.length));
       for(let start=0;start<count;start+=20){
@@ -35,9 +35,9 @@ export async function buildPlanningWorkbook(report: PlanningReport): Promise<Arr
         row.eachCell(cell=>{cell.border={bottom:{style:'hair',color:{argb:'D6E1E7'}}};});
       }
     });
-    ws.autoFilter={from:{row:6,column:1},to:{row:ws.rowCount,column:8}};
+    ws.autoFilter={from:{row:6,column:1},to:{row:ws.rowCount,column:report.headers.length}};
     ws.headerFooter.oddFooter='&LVMP · CPC1 Hà Nội&RTrang &P / &N';
-    ws.pageSetup.printArea=`A1:H${ws.rowCount}`;
+    ws.pageSetup.printArea=`A1:${String.fromCharCode(64+report.headers.length)}${ws.rowCount}`;
   }
   return wb.xlsx.writeBuffer() as Promise<ArrayBuffer>;
 }

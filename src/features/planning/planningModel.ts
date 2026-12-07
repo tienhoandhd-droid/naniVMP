@@ -1,6 +1,6 @@
 import type { Activity, VmpDataset } from "../../types/domain.ts";
 import { isVmpComplete, vmpDeadlineDate } from "../../lib/vmpDeadlineModel.ts";
-import { wlIsDone } from "../../utils/helpers.ts";
+import { wlIsDone } from "../../utils/workloadStatus.ts";
 
 export type PlanningKind = "month" | "week";
 export type PlanningStage = "protocol" | "validation" | "report" | "vmp";
@@ -20,6 +20,10 @@ export interface PlanningEntry {
   assignee_id: string;
   assignee_name: string;
   version: number;
+  confirmation_required?: string;
+  agreement?: string;
+  proposed_schedule?: string;
+  schedule_updated_at?: string | null;
   cancelled_at?: string | null;
   cancelled_by?: string | null;
 }
@@ -43,6 +47,7 @@ export interface PlanningBoard {
   other: Activity[];
   monthEntries: PlannedActivity[];
 }
+export const PLANNING_FORM_HEADERS = ['Công việc / mục tiêu','Bộ phận / khu vực','Người thực hiện','Ngày dự kiến / hạn VMP','Giai đoạn','Mục tiêu','Báo cáo / VMP','Theo dõi tiếp','Cần xác nhận của bộ phận liên quan','Đồng ý thực hiện','Lịch chính xác'];
 export const STAGE_LABELS: Record<PlanningStage, string> = {
   protocol: "Đề cương",
   validation: "Thẩm định",

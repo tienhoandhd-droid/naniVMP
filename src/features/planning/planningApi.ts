@@ -87,3 +87,21 @@ export async function cancelWorkPlan(entry: PlanningEntry, reason: string): Prom
   }
   return saved;
 }
+
+export interface PlanningSheetStatus {
+  enabled: boolean;
+  pending: boolean;
+  needs_review?: boolean;
+  last_success_at: string | null;
+  last_error: string | null;
+}
+export async function fetchPlanningSheetStatus(): Promise<PlanningSheetStatus> {
+  const result = await call('rpc_work_plan_sheet_status', {});
+  if (typeof result.enabled !== 'boolean' || typeof result.pending !== 'boolean'
+    || (result.needs_review !== undefined && typeof result.needs_review !== 'boolean')
+    || (result.last_success_at !== null && (typeof result.last_success_at !== 'string' || !Number.isFinite(Date.parse(result.last_success_at))))
+    || (result.last_error !== null && typeof result.last_error !== 'string')) {
+    throw new Error('Chưa kiểm tra được đồng bộ.');
+  }
+  return result as unknown as PlanningSheetStatus;
+}

@@ -35,3 +35,13 @@ test('empty and earliest week export have explicit metadata and no invented prev
  const r=make({activities:[],entries:[],previousEntries:[],people:[],can_edit:false});assert.equal(r.stats.current,0);assert.ok(r.sections.every(s=>s.rows.length===0));assert.match(r.period,/30\/11\/2026/);assert.match(r.generatedAt,/05\/12\/2026/);
  const early=report.buildPlanningReport({activities:[],entries:[],people:[],can_edit:false},{kind:'week',start:'1999-12-27',end:'2000-01-02'},filters,'2026-12-05T05:00:00Z');assert.equal(early.sections.length,1);
 });
+
+test('form export keeps all eleven source headers and coordination/sheet response separate from planned dates',()=>{
+ const snapshot={activities:[a('A')],entries:[e('A',{confirmation_required:'XSX xác nhận',agreement:'Đồng ý',proposed_schedule:'08/12/2026 09:00–11:00'})],people:[],can_edit:true};
+ const r=make(snapshot);
+ assert.deepEqual(r.headers,['Công việc / mục tiêu','Bộ phận / khu vực','Người thực hiện','Ngày dự kiến / hạn VMP','Giai đoạn','Mục tiêu','Báo cáo / VMP','Theo dõi tiếp','Cần xác nhận của bộ phận liên quan','Đồng ý thực hiện','Lịch chính xác']);
+ assert.equal(r.sections[0].rows[0].cells.length,11);
+ assert.deepEqual(r.sections[0].rows[0].cells.slice(8),['XSX xác nhận','Đồng ý','08/12/2026 09:00–11:00']);
+ assert.match(r.sections[0].rows[0].cells[3],/04\/12\/2026/);
+ assert.equal(snapshot.entries[0].scheduled_on,'2026-12-04');
+});
