@@ -17,3 +17,7 @@ Base9625b6b and existing official linked main worktree. Preserve3olduntracked fi
 ## Design decision and evidence
 
 User explicitly asks for a longer refresh interval or after-input update and asks the agent to connect Drive. The existing10minute scheduled workflow is the smaller solution: no new event source or schema. The service principal was discovered by a successful authenticated Drive about response (not inferred from credential labels); its key/token is not read or exported. Independent technical review approves the single-file scope and protection-editor update. Identity, permission IDs and operational receipts stay in the private .cpc1 folder.
+
+## Release gate correction: Excel ZIP dependency
+
+The required CI runtime audit failed on the existing ExcelJS/unzipper dependency (GHSA-2756-j7rr-9464), directly used by planning exports. Do not downgrade ExcelJS or use audit --force. Verify the upstream patched version and add only a scoped unzipper0.12.5 override, regenerate the lockfile without touching shared node_modules, and prove audit high+ RED→GREEN. Run existing Excel read/write/export regression tests with an isolated install of the patched dependency, obtain independent review of the two-package-file diff, and let fresh CI perform its required checks. Do not modify audit policy or unrelated moderate advisories. No UI or DB logic change. Rollback is the package override/lock diff if compatibility fails; keep the existing safe deployed UI and active reviewed n8n automation unchanged while investigating.
