@@ -99,7 +99,7 @@ export function verifyGoogleReadback(requests,google,identityChecks){
 const names={start:'Lấy lượt đồng bộ',metadata:'Đọc cấu trúc bảng tính',prepare:'Chuẩn bị vùng đọc',read:'Đọc bảng tuần',reconcile:'Đối chiếu kế hoạch',ingest:'Lưu lịch phản hồi',gate:'Kiểm tra nhận lịch',dispatch:'Giữ lượt ghi bảng tuần',dispatchGate:'Kiểm tra lượt ghi bảng tuần',write:'Cập nhật bảng tuần',readbackMeta:'Đọc cấu trúc sau cập nhật',prepareReadback:'Chuẩn bị kiểm tra lại',readback:'Đọc lại bảng tuần',verify:'Xác minh bảng đã cập nhật',finish:'Hoàn tất đồng bộ',finishNoop:'Hoàn tất lượt không có dữ liệu'};
 const expression=s=>'={{ '+s+' }}';
 const metadataFields='spreadsheetId,sheets(properties(sheetId,title,gridProperties),protectedRanges(protectedRangeId,description))';
-const googleCredential={googleOAuth2Api:{id:'COdkzMLg68gEcJhZ',name:'Kết nối drive'}};
+const googleCredential={googleApi:{id:'uqbMxdAY6BDmg4Ez',name:'kết nối google'}};
 const postgresCredential={postgres:{id:'gUbJq0xGJ2sJMjXx',name:'VMP Supabase Postgres'}};
 const ref=name=>"$('"+name+"').item.json";
 const metadataUrl=expression("'https://sheets.googleapis.com/v4/spreadsheets/' + "+ref(names.start)+".payload.spreadsheet_id + '?fields="+encodeURIComponent(metadataFields)+"'");
@@ -112,7 +112,7 @@ function sdkValue(value){
 function codeNode(name,jsCode){return {name,type:'n8n-nodes-base.code',typeVersion:2,parameters:{mode:'runOnceForAllItems',language:'javaScript',jsCode}};}
 function sqlNode(name,query,queryReplacement){return {name,type:'n8n-nodes-base.postgres',typeVersion:2.7,credentials:postgresCredential,parameters:{operation:'executeQuery',query,options:{...(queryReplacement?{queryReplacement}:{}),queryBatching:'single'}}};}
 const googleTimeoutMs=60_000;
-function httpNode(name,method,url,extra={}){return {name,type:'n8n-nodes-base.httpRequest',typeVersion:4.5,credentials:googleCredential,parameters:{method,url,authentication:'predefinedCredentialType',nodeCredentialType:'googleOAuth2Api',options:{timeout:googleTimeoutMs,response:{response:{responseFormat:'json'}}},...extra}};}
+function httpNode(name,method,url,extra={}){return {name,type:'n8n-nodes-base.httpRequest',typeVersion:4.5,credentials:googleCredential,parameters:{method,url,authentication:'predefinedCredentialType',nodeCredentialType:'googleApi',options:{timeout:googleTimeoutMs,response:{response:{responseFormat:'json'}}},...extra}};}
 
 function gridReadNode(name,prepare){
  const prepared=ref(prepare);
@@ -125,7 +125,7 @@ export async function buildPlanningSheetWorkflow(){
  const runtime='var PlanningSheet;\n'+bundled.outputFiles[0].text;
  const helpers=buildGoogleGridRead.toString()+'\n'+mergeGoogleGrid.toString()+'\n'+verifyGoogleReadback.toString();
  const steps={
-  timer:{name:'Mỗi 2 phút',type:'n8n-nodes-base.scheduleTrigger',typeVersion:1.4,parameters:{rule:{interval:[{field:'minutes',minutesInterval:2}]}}},
+  timer:{name:'Mỗi 10 phút',type:'n8n-nodes-base.scheduleTrigger',typeVersion:1.4,parameters:{rule:{interval:[{field:'minutes',minutesInterval:10}]}}},
   start:sqlNode(names.start,'select public.vmp_planning_sheet_start() as payload;'),
   readMeta:httpNode(names.metadata,'GET',metadataUrl),
   prepareRead:codeNode(names.prepare,helpers+'\nreturn [{json:buildGoogleGridRead('+ref(names.start)+'.payload,$input.first().json)}];'),

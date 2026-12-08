@@ -230,6 +230,7 @@ test('workflow is scheduled and outbound is gated on ingest acceptance and lease
  const w=await draft;const next=workflowGraph(w.code);
  assert.equal(w.nodes.filter(n=>n.type.toLowerCase().includes('trigger')).length,1);
  assert.equal(w.nodes[0].type,'n8n-nodes-base.scheduleTrigger');
+ assert.deepEqual(w.nodes[0].parameters.rule.interval,[{field:'minutes',minutesInterval:10}]);
  assert.ok(w.nodes.every(n=>!n.alwaysOutputData));
  const ingest=w.nodes.find(n=>n.name==='Lưu lịch phản hồi');
  assert.match(ingest.parameters.query,/vmp_planning_sheet_ingest\(\$1::uuid,\$2,\$3::jsonb\)/);
@@ -265,7 +266,9 @@ test('readback for a cleared cell rejects a remaining numeric or boolean value',
 });
 test('all external writes use paired registered ids, no dynamic secrets or retry on Google writes',async()=>{
  const w=await draft;const write=w.nodes.find(n=>n.name==='Cập nhật bảng tuần');assert.match(write.parameters.url,/Lấy lượt đồng bộ/);assert.match(write.parameters.jsonBody,/Đối chiếu kế hoạch/);assert.equal(write.retryOnFail,false);
- assert.equal(write.credentials.googleOAuth2Api.id,'COdkzMLg68gEcJhZ');assert.equal(w.nodes.find(n=>n.name==='Lấy lượt đồng bộ').credentials.postgres.id,'gUbJq0xGJ2sJMjXx');
+ assert.equal(write.credentials.googleApi?.id,'uqbMxdAY6BDmg4Ez');
+ for(const n of w.nodes.filter(n=>n.type==='n8n-nodes-base.httpRequest')){assert.equal(n.parameters.nodeCredentialType,'googleApi');assert.equal(n.credentials.googleApi?.id,'uqbMxdAY6BDmg4Ez');assert.equal(n.credentials.googleOAuth2Api,undefined);}
+ assert.equal(w.nodes.find(n=>n.name==='Lấy lượt đồng bộ').credentials.postgres.id,'gUbJq0xGJ2sJMjXx');
  assert.ok(w.code.length<300000);assert.doesNotMatch(w.code,/Bearer |service_role|api_key|fetch\(/);
 });
 
