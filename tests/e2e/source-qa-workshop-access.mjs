@@ -326,6 +326,15 @@ async function openPersona(persona, state) {
       }
       return answer(request, { ok: true, rights: rows });
     }
+    if (rpc === "rpc_get_completion_scope") {
+      const item = visibleRows(persona, state.revoked)
+        .find((row) => `${row.object_code}-IQ` === body.p_validation_code);
+      if (!item) return answer(request, { message: "FORBIDDEN" }, 403);
+      const fields = persona === PERSONAS.owner || persona === PERSONAS.support ? QA_SEVEN_FIELDS
+        : (persona === PERSONAS.areaWorkshop || persona === PERSONAS.lineWorkshop) ? ["actual_validation_date"] : [];
+      return answer(request, { scope: null, version: 1, editable_fields: fields,
+        can_configure: false, protocol_date: null });
+    }
     if (rpc === "vmp_my_item_rights") {
       const allowed = visibleRows(persona, state.revoked).length > 0;
       const fields = persona === PERSONAS.owner || persona === PERSONAS.support ? QA_SEVEN_FIELDS
