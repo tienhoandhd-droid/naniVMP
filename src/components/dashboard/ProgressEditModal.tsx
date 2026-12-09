@@ -11,7 +11,7 @@
  *
  *  Nay chỉ còn một hộp, hai màn dùng chung, nên không thể lệch nhau nữa.
  * ===================================================================== */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Save, UserCheck } from "lucide-react";
 import { C, TEXT, btnPrimary, INP, FIELD, LBL } from "../../constants/theme.ts";
 import { TT_OPTS } from "../../constants/vmp.ts";
@@ -37,6 +37,7 @@ import {
 import { Tag, ROField, StateBadge } from "../ui/Primitives.tsx";
 import ViewportDialog from "../ui/ViewportDialog.tsx";
 import { progressModalContentState, skipsProgressPermissionRevalidation } from "./progressModalAccess.ts";
+import CompletionScopeEditor, { type CompletionScopeDraft } from "../../features/progress/CompletionScopeEditor.tsx";
 import WorkshopAssignmentInline from "../../features/progress/WorkshopAssignmentInline.tsx";
 import { visibleProgressStageFields } from "../../features/progress/editableProgressRights.ts";
 import {
@@ -147,7 +148,7 @@ function conLai(hanISO: string): number | null {
   return Math.round((h.getTime() - t0.getTime()) / 86400000);
 }
 
-export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTrangThai, onClose, onSave, onChangeState, onReload, nextAct, onOpenNext, quickDone, editableFields, permissionMode, canAssignWorkshop }: {
+export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTrangThai, onClose, onSave, onChangeState, onReload, nextAct, onOpenNext, quickDone, editableFields, permissionMode, canAssignWorkshop, accessPending = false }: {
   act: PlanActivity;
   /** access.can("source","edit_catalog") — được đổi "Người thực hiện". */
   canChonNguoiThucHien?: boolean;
@@ -165,6 +166,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
   /** Cho phép caller đã có quyền truyền thẳng; nếu thiếu modal tự đọc quyền hiệu lực. */
   editableFields?: readonly string[];
   permissionMode?: TimelinePermissionMode;
+  accessPending?: boolean;
   /** access.can("progress","assign_workshop_staff") — mở mục Nhân sự xưởng. */
   canAssignWorkshop?: boolean;
   /** (id, patch, userName, reason, expectedVersion) — khoá lạc quan chống ghi đè. */
@@ -179,7 +181,16 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
 }) {
   const operationTarget = createProgressModalOperationTarget(act);
   const saveCoordinator = useRef(createProgressModalSaveCoordinator());
+  const modalMounted = useRef(true);
+  useEffect(() => { modalMounted.current = true; return () => { modalMounted.current = false; }; }, []);
   const raw = act._raw || {};
+  const [scopePending, setScopePending] = useState(!Object.hasOwn(raw, "completion_scope"));
+  const [scopeActive, setScopeActive] = useState(raw.completion_scope != null);
+  const [scopeBusy, setScopeBusy] = useState(false);
+  const [scopeDirty, setScopeDirty] = useState(false);
+  const scopeDraftRef = useRef<CompletionScopeDraft | null>(null);
+  const onScopeDirty = useCallback((dirty: boolean) => setScopeDirty(dirty), []);
+  const onScopeLoaded = useCallback((active: boolean | null) => { setScopePending(active === null); if (active !== null) setScopeActive(active); }, []);
   const currentState = act.state || raw.state || "active";
   // Chuẩn hoá trạng thái đang lưu (có thể là enum Supabase: completed/in_progress/
   // not_started/overdue) về đúng nhãn trong dropdown để hiển thị đúng hiện trạng.
@@ -232,6 +243,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
       operationTarget.run(fetchTimelineFieldPermission).then((permission) => {
         if (!active || currentRequest !== requestVersion) return;
         if (!permission.canView) {
+          scopeDraftRef.current = null; setScopeDirty(false);
           setF({ ...init });
           setReason("");
           setErr("");
@@ -245,6 +257,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
         setReason("");
         setErr("");
         // Không biết quyền mới thì không được suy đoán người dùng còn xem được.
+        scopeDraftRef.current = null; setScopeDirty(false);
         setFieldPermission({ mode: "enforced", canView: false, editableFields: [], reason: "Không thể xác nhận quyền xem" });
       });
     };
@@ -263,9 +276,10 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
   }, [operationTarget.validationCode, editableFields, permissionMode]);
   const isEnforced = fieldPermission?.mode === "enforced";
   const permissionLoading = fieldPermission == null;
-  const canEdit = (dbColumn: string) => !permissionLoading
+  const canEdit = (dbColumn: string) => !accessPending && !permissionLoading
     && (!isEnforced || fieldPermission.editableFields.includes(dbColumn));
-  const canEditForm = (formKey: string) => canEdit(FORM_TO_DB_COLUMN[formKey]);
+  const canEditForm = (formKey: string) => !scopeDirty && !scopeBusy && canEdit(FORM_TO_DB_COLUMN[formKey])
+    && !((scopePending || scopeActive) && ["ngay_tham_dinh", "tt_tham_dinh", "ngay_bao_cao", "tt_bao_cao", "ngay_vmp", "tt_vmp"].includes(formKey));
   const timelineViewOnly = fieldPermission?.mode === "enforced"
     && fieldPermission.editableFields.length === 0;
   const visibleFields = visibleProgressStageFields(
@@ -279,7 +293,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
   ][n - 1];
   const quickDoneCols = BLOCK_COLS[curBlock];
   const canQuickDone = !!quickDoneCols && canEditForm(quickDoneCols[0]) && canEditForm(quickDoneCols[1]);
-  const contentState = progressModalContentState(fieldPermission, permissionError);
+  const contentState = progressModalContentState(accessPending ? null : fieldPermission, permissionError);
   // Đường tắt chỉ được áp dụng sau khi có allow-list, và phải có quyền ở cả
   // hai cột để không tự chèn một trạng thái đang bị ẩn.
   useEffect(() => {
@@ -533,6 +547,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
     const ttGoc = String(raw[s.goc] ?? "").trim();
     return (
       <div key={n} style={{ background: C.surface, borderRadius: 14, padding: 14, border: `1.5px solid ${isCur ? C.marigold : C.pinkSoft}`, boxShadow: isCur ? `0 0 0 2px ${C.marigoldSoft}` : "none" }}>
+        {scopeActive && n > 1 && <p style={{ fontSize: 13 }}>Tính từ phạm vi khu vực/dây chuyền bên dưới. Cập nhật ngày tại từng nơi.</p>}
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10, gap: 8, flexWrap: "wrap" }}>
           <span style={{ fontWeight: 800, color: C.plum, fontSize: 14 }}>
             {n}. {s.ten}
@@ -600,7 +615,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
   if (contentState !== "content") {
     const isError = contentState === "error";
     return (
-      <ViewportDialog open onRequestClose={requestClose} dismissDisabled={savingWho || savingProgress} maxWidth={620} title="Cập nhật tiến độ" icon={Pencil}
+      <ViewportDialog open onRequestClose={requestClose} dismissDisabled={savingWho || savingProgress || scopeBusy} maxWidth={620} title="Cập nhật tiến độ" icon={Pencil}
         footer={(
           <button onClick={requestClose} style={{ ...btnPrimary, background: C.surface, color: C.plum,
             border: `1.5px solid ${C.pinkSoft}` }}>Đóng</button>
@@ -626,12 +641,12 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
     );
   }
   return (
-    <ViewportDialog open onRequestClose={requestClose} dismissDisabled={savingWho || savingProgress} maxWidth={620} title="Cập nhật tiến độ" icon={Pencil}
+    <ViewportDialog open onRequestClose={requestClose} dismissDisabled={savingWho || savingProgress || scopeBusy} maxWidth={620} title="Cập nhật tiến độ" icon={Pencil}
       footer={(
         <div style={{ display: "flex", gap: 12 }}>
-          <button onClick={requestClose} disabled={savingWho || savingProgress} style={{ flex: 1, padding: "12px", borderRadius: 14, border: `1.5px solid ${C.pinkSoft}`, background: C.surface, color: C.plumSoft, fontFamily: TEXT, fontWeight: 800, cursor: savingWho || savingProgress ? "not-allowed" : "pointer", opacity: savingWho || savingProgress ? 0.55 : 1 }}>Hủy</button>
+          <button onClick={requestClose} disabled={scopeBusy || savingWho || savingProgress} style={{ flex: 1, padding: "12px", borderRadius: 14, border: `1.5px solid ${C.pinkSoft}`, background: C.surface, color: C.plumSoft, fontFamily: TEXT, fontWeight: 800, cursor: savingWho || savingProgress ? "not-allowed" : "pointer", opacity: savingWho || savingProgress ? 0.55 : 1 }}>Hủy</button>
           {!permissionLoading && !timelineViewOnly && (
-            <button onClick={() => handleSave(false)} disabled={savingWho || savingProgress || !!thieuGi}
+            <button onClick={() => handleSave(false)} disabled={scopeDirty || scopeBusy || savingWho || savingProgress || !!thieuGi}
               title={thieuGi || undefined}
               style={{ ...btnPrimary, flex: 2, padding: "12px", borderRadius: 14, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, opacity: savingWho || savingProgress || thieuGi ? 0.55 : 1, cursor: thieuGi ? "not-allowed" : "pointer" }}>
               <Save size={17} /> {savingWho || savingProgress ? "Đang lưu…" : nChanged + (whoChanged ? 1 : 0) > 0 ? `Lưu ${nChanged + (whoChanged ? 1 : 0)} thay đổi` : "Lưu tiến độ"}
@@ -639,7 +654,7 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
           )}
           {!permissionLoading && !timelineViewOnly && nextAct && onOpenNext && (
             <button onClick={() => handleSave(true)}
-              disabled={savingWho || savingProgress || ((formChanged || whoChanged) && !!thieuGi)}
+              disabled={scopeDirty || scopeBusy || savingWho || savingProgress || ((formChanged || whoChanged) && !!thieuGi)}
               title={`Tiếp theo: ${nextAct.code} · ${nextAct.name}`}
               style={{ flex: 1.4, padding: "12px", borderRadius: 14, border: `1.5px solid ${C.plum}`, background: C.surface, color: C.plum, fontFamily: TEXT, fontWeight: 800, cursor: "pointer", opacity: savingWho || savingProgress || ((formChanged || whoChanged) && !!thieuGi) ? 0.6 : 1, whiteSpace: "nowrap" }}>
               {formChanged || whoChanged ? "Lưu & mở tiếp →" : "Mở tiếp →"}
@@ -714,12 +729,23 @@ export default function ProgressEditModal({ act, canChonNguoiThucHien, canDoiTra
         <ROField label="Nhóm việc" value={txt(raw.nhom_viec)} />
       </div>
 
+      <CompletionScopeEditor validationCode={operationTarget.validationCode}
+        blocked={formChanged || whoChanged || savingWho || savingProgress}
+        onScopeLoaded={onScopeLoaded} draftRef={scopeDraftRef} onDirtyChange={onScopeDirty}
+        beginSave={() => { if (!saveCoordinator.current.begin()) return false; setScopeBusy(true); return true; }}
+        finishSave={() => { saveCoordinator.current.finish(); setScopeBusy(false); }}
+        onSaveError={(message) => { if (modalMounted.current) setErr(message); }}
+        onSaved={() => { onReload?.(); if (modalMounted.current) onClose(); }} />
+
+      {scopeDirty && <p role="status">Đang có bản nháp phạm vi. Lưu hoặc bỏ thay đổi phạm vi trước khi sửa tiến độ chung.</p>}
+
       {/* Chọn chỉ đổi bản nháp; nút Lưu chung phía dưới mới gọi RPC. */}
       <div style={{ ...FIELD, marginBottom: 16 }}>
         <span style={LBL}><UserCheck size={13} style={{ verticalAlign: -2, marginRight: 4 }} />Người thực hiện</span>
         {canChonNguoiThucHien ? (
           <>
             <PerformerSelect
+              disabled={scopeDirty || scopeBusy}
               value={performerPersonId}
               options={performerChoices}
               ariaLabel="Người thực hiện"

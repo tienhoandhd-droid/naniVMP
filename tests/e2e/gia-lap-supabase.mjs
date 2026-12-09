@@ -927,6 +927,25 @@ export function dungKhoDuLieu(kichBan) {
       })) : [],
     },
   };
+  // Scope is opt-in; existing progress fixtures retain their unscoped behavior.
+  store.rpc_get_completion_scope = (body) => {
+    const code = body?.p_validation_code;
+    const dashboard = typeof store.rpc_get_vmp_dashboard === "function"
+      ? store.rpc_get_vmp_dashboard({}) : store.rpc_get_vmp_dashboard;
+    const items = dashboard?.activities ?? [];
+    const item = items.find(a => [a.validationCode, a.id, a.code].includes(code));
+    const result = typeof store.vmp_my_item_rights === "function"
+      ? store.vmp_my_item_rights(body) : store.vmp_my_item_rights;
+    const rights = Array.isArray(result) ? result[0] : result;
+    if (!item || rights?.can_view !== true) return null;
+    const fields = rights.editable_fields ?? [];
+    return { scope: item._raw?.completion_scope ?? null,
+      version: item._raw?.version ?? item.version ?? 0,
+      editable_fields: fields,
+      can_configure: ["admin", "qa_manager"].includes(store.rpc_my_ui_access?.business_role)
+        && ["actual_validation_date", "status_validation", "actual_report_date", "status_report", "actual_vmp_date", "status_vmp"].every(f => fields.includes(f)),
+      protocol_date: item._raw?.ngay_de_cuong ?? item.actProtocol ?? null };
+  };
   return store;
 }
 

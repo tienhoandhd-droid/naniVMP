@@ -241,6 +241,12 @@ async function newPersonaPage(persona) {
       });
     }
     if (/\/rpc\/item_permissions_mode/.test(url)) return answer(request, persona.mode);
+    if (/\/rpc\/rpc_get_completion_scope/.test(url)) {
+      return answer(request, { scope: null, version: ACTIVITY._raw.version ?? 0,
+        editable_fields: persona.right.editable_fields ?? [],
+        can_configure: ["admin", "qa_manager"].includes(persona.key),
+        protocol_date: ACTIVITY._raw.ngay_de_cuong ?? null });
+    }
     if (/\/rpc\/vmp_my_item_rights/.test(url)) {
       if (request.method() !== "OPTIONS") {
         permissionBodies.push({ persona: persona.key, body: JSON.parse(request.postData() || "{}") });
@@ -331,6 +337,7 @@ async function openPersona(persona, { quick = false } = {}) {
   // ViewportDialog schedules initial focus on an animation frame. Wait for
   // that handoff before page.type can focus the required reason textarea.
   await page.waitForFunction(() => document.activeElement?.closest('[role="dialog"]'));
+  await page.waitForFunction(() => document.querySelector('[data-completion-scope]')?.textContent.includes('Hạng mục này đang dùng tiến độ chung'));
 }
 
 async function controlState() {

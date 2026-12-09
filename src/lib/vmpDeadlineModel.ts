@@ -1,3 +1,4 @@
+import { completionScopeSummary } from "../features/progress/completionScopeModel.ts";
 import type { Activity } from "../types/domain.ts";
 import { wlIsDone } from "../utils/workloadStatus.ts";
 import { ngayLichBangkok, tinhTrangHan } from "./hanChot.ts";
@@ -72,6 +73,8 @@ export function vmpDeadlineDate(activity: Activity): string | null {
 
 /** VMP completion accepts the canonical status, actual date, and legacy raw flags. */
 export function isVmpComplete(activity: Activity): boolean {
+  const scope = firstValue(activity, ["completion_scope"]);
+  if (scope !== null) return completionScopeSummary(scope).complete;
   if (activity?.st === "done") return true;
   if (firstIsoDate(activity, ["actVmp", "actual_vmp_date", "ngay_vmp"]) !== null) return true;
   if (firstValue(activity, ["vmp_done"]) === true) return true;

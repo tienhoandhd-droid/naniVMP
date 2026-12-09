@@ -117,7 +117,7 @@ function deriveSt(row: RawRow, today: Date): "done" | "prog" | "over" | "todo" |
   const vmp = normStatus(row.tt_vmp);
   // ngay_vmp từ Sheet có thể là dd/mm/yyyy → chuẩn hoá trước khi hỏi isVmpComplete.
   const raw = { ...row, ngay_vmp: toISO(row.ngay_vmp) || null };
-  if (vmp === "done" || isVmpComplete({ _raw: raw } as unknown as Activity)) return "done";
+  if (isVmpComplete({ _raw: raw } as unknown as Activity)) return "done";
 
   const target = parseDate(row.dl_vmp);
   const stages = [normStatus(row.tt_de_cuong), normStatus(row.tt_tham_dinh), normStatus(row.tt_bao_cao)];

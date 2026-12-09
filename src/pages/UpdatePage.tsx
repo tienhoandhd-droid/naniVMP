@@ -1,3 +1,4 @@
+import { completionScopeSummary } from "../features/progress/completionScopeModel.ts";
 /* UpdatePage.jsx — Cập nhật tiến độ thực tế */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../features/progress/progress.css"; // B5: CSS theo route
@@ -294,7 +295,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
   // có thể hiển thị dữ liệu cũ hay gửi một bản nháp cũ.
   useEffect(() => {
     if (!edit) return;
-    if (rightsState.status !== "ready" || !rightsState.rights.has(progressValidationCode(edit))) {
+    if (rightsState.status === "error" || (rightsState.status === "ready" && !rightsState.rights.has(progressValidationCode(edit)))) {
       setEdit(null);
       setQuick(false);
     }
@@ -557,6 +558,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
                   <td className="pr-td pr-td--phu">{a.vtype}</td>
                   <td className="pr-td pr-td--phu">{nguoiPhuTrach(a.owner)}</td>
                   <td className="pr-td pr-td--moc">
+                    {a._raw?.completion_scope != null && <span className="pr-moc__giai-doan">Hoàn thành {completionScopeSummary(a._raw.completion_scope).done}/{completionScopeSummary(a._raw.completion_scope).total} khu vực/dây chuyền</span>}
                     <span className="pr-moc__giai-doan">{sg ? sg.label : "Chưa xác định mốc"}</span>
                     <span className="pr-moc__han">{a.target ? `Hạn ${a.target.split("-").reverse().join("/")}` : "Chưa có hạn"}</span>
                   </td>
@@ -648,6 +650,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
                 <div style={{ fontSize: 15, fontWeight: 700, color: C.plum, lineHeight: 1.4 }}>{a.name}</div>
               )}
 
+              {a._raw?.completion_scope != null && <span>Hoàn thành {completionScopeSummary(a._raw.completion_scope).done}/{completionScopeSummary(a._raw.completion_scope).total} khu vực/dây chuyền</span>}
               <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                 <Tag color={C.lavText} bg={C.lavSoft}>{a.vtype}</Tag>
                 {sg && <Tag color={sg.color} bg={sg.bg}>{sg.label}</Tag>}
@@ -703,6 +706,7 @@ export default function UpdateView({ acts, readableActs = acts, canChonNguoiThuc
         onClose={() => { setEdit(null); setQuick(false); }}
         onReload={handleProgressReload}
         editableFields={rightsState.rights.get(progressValidationCode(edit))?.editableFields}
+        accessPending={rightsState.status !== "ready"}
         permissionMode="enforced"
         // Hạng mục kế tiếp TRONG danh sách đang lọc — nhập hàng loạt không phải
         // đóng hộp rồi dò lại bảng. Bỏ qua hạng mục đóng băng nếu không phải admin.
