@@ -934,8 +934,10 @@ export function dungKhoDuLieu(kichBan) {
       ? store.rpc_get_vmp_dashboard({}) : store.rpc_get_vmp_dashboard;
     const items = dashboard?.activities ?? [];
     const item = items.find(a => [a.validationCode, a.id, a.code].includes(code));
+    // A transport stub can record calls; do not invoke another RPC handler here.
+    // Dynamic persona tests that exercise scoped writes supply an explicit scope stub.
     const result = typeof store.vmp_my_item_rights === "function"
-      ? store.vmp_my_item_rights(body) : store.vmp_my_item_rights;
+      ? [{ can_view: true, editable_fields: [] }] : store.vmp_my_item_rights;
     const rights = Array.isArray(result) ? result[0] : result;
     if (!item || rights?.can_view !== true) return null;
     const fields = rights.editable_fields ?? [];

@@ -138,6 +138,7 @@ jobs:
             npm run e2e:catalog &&
             npm run e2e:source-access &&
             npm run e2e:progress-rights &&
+            VMP_E2E_URL=http://127.0.0.1:4173/ node tests/e2e/completion-scope.mjs &&
             npm run e2e:admin &&
             npm run shell &&
             node tests/e2e/qualification-shell-navigation.mjs &&

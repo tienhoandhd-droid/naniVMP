@@ -19,6 +19,10 @@ import { parse } from "@babel/parser";
 
 const CLASSIFICATION_START = "-- SOURCE_RPC_INVENTORY_BEGIN";
 const CLASSIFICATION_END = "-- SOURCE_RPC_INVENTORY_END";
+const COMPLETION_SCOPE_REVIEWED_RPC = new Map([
+  ["rpc_get_completion_scope", {identity: "rpc_get_completion_scope(text)", classification: "guarded_explicit"}],
+  ["rpc_save_completion_scope", {identity: "rpc_save_completion_scope(text,jsonb,integer,text)", classification: "guarded_explicit"}],
+]);
 const WORK_PLANNING_REVIEWED_RPC = new Map([
   ["rpc_work_plan_sheet_status", {identity: "rpc_work_plan_sheet_status()", classification: "guarded_explicit"}],
   ["rpc_cancel_work_plan", {identity: "rpc_cancel_work_plan(uuid,integer,text)", classification: "guarded_explicit"}],
@@ -467,11 +471,15 @@ test("every source RPC call has exactly one reviewed migration classification", 
     ...QA_PHU_TRACH_REVIEWED_RPC,
     ...QUALIFICATION_REVIEWED_RPC,
     ...WORK_PLANNING_REVIEWED_RPC,
+    ...COMPLETION_SCOPE_REVIEWED_RPC,
   ]);
   const sourceNames = [...sourceInventory.keys()].sort();
   const reviewedNames = [...reviewedInventory.keys()].sort();
 
-  assert.equal(sourceNames.length, 124, "reviewed source HEAD must expose 124 literal RPC targets");
+  assert.equal(sourceNames.length, 126, "reviewed source HEAD must expose 126 literal RPC targets");
+  assert.equal(createHash("sha256").update(readFileSync("supabase/migrations/20261209100000_completion_scope.sql")).digest("hex"),
+    "eb761ce7b99622f604ccb766191960daf7bce681c3dcfb638a4dc908dd5600a1",
+    "completion scope RPCs must match independent review and fresh PostgreSQL17 rehearsal");
   const tongQuanMigration = readFileSync("supabase/migrations/20261110100000_tham_dinh_tong_quan.sql", "utf8");
   assert.match(tongQuanMigration, /function public\.cpc1_overview\(p_year integer\)[\s\S]*?stable\s*security definer\s*set search_path = ''[\s\S]*?cpc1_private\.viewer\(\)/i, "cpc1_overview must gate through viewer()");
   assert.match(tongQuanMigration, /record_pq_right\(i\.record_id, false\)/, "overview runs filter to readable records");

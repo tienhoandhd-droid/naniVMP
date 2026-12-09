@@ -1,4 +1,4 @@
-.completion-scope{margin:16px 0;padding:14px;border:1px solid var(--lp-line);border-radius:14px;color:inherit}
+.completion-scope{margin:16px 0;padding:14px;border:1px solid var(--lp-line);border-radius:16px;color:inherit}
 
 .completion-scope h3{font-size:15px;margin:0 0 10px}
 .completion-scope p{font-size:13px;line-height:1.6;margin:8px 0}
@@ -9,11 +9,11 @@
 .completion-scope legend{font-size:13px;font-weight:700}
 .completion-scope label{display:flex;flex-direction:column;gap:6px;font-size:12px;margin:8px 0;min-width:0}
 
-.completion-scope input,.completion-scope textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--lp-line);border-radius:8px;padding:10px;min-height:44px;box-sizing:border-box;width:100%;min-width:0}
+.completion-scope input,.completion-scope textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--lp-line);border-radius:10px;padding:10px;min-height:44px;box-sizing:border-box;width:100%;min-width:0}
 
 .completion-scope input:disabled{opacity:.7}
 .completion-scope textarea{resize:vertical;min-height:64px}
-.completion-scope button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--lp-line);border-radius:8px;padding:8px 12px;background:transparent;cursor:pointer}
+.completion-scope button{font:inherit;color:inherit;min-height:44px;border:1px solid var(--lp-line);border-radius:10px;padding:8px 12px;background:transparent;cursor:pointer}
 .completion-scope button:disabled{opacity:.55;cursor:not-allowed}
 
 .completion-scope-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}

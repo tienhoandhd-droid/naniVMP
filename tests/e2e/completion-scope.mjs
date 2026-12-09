@@ -1,20 +1,27 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {mkdirSync,readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
 import puppeteer from 'puppeteer-core';
 import {CHROME} from './chrome-path.mjs';
 import {caiGiaLap,nhetPhien} from './gia-lap-supabase.mjs';
 const ROOT=process.env.VMP_E2E_URL||'http://127.0.0.1:4189/';
 const SB=readFileSync(new URL('../../.env.local',import.meta.url),'utf8').match(/^VITE_SUPABASE_URL=(.+)$/m)[1].trim();
+const EVIDENCE=process.env.VMP_COMPLETION_EVIDENCE_DIR||fileURLToPath(new URL('../../test-results/completion-scope/',import.meta.url));
+mkdirSync(EVIDENCE,{recursive:true});
+const NOW=Date.parse('2026-12-09T03:00:00.000Z');
 const CODE='PX-TD-002/2026.01-PV';
 const fields=['actual_protocol_date','status_protocol','actual_validation_date','status_validation','actual_report_date','status_report','actual_vmp_date','status_vmp','scheduled_at'];
 const row=(id,done)=>({id,area:id,line:'',excluded_reason:'',validation_date:done?'2026-11-02':null,report_date:done?'2026-11-03':null,vmp_date:done?'2026-11-04':null});
 const initial={confirmed:true,rows:[row('B2',true),row('B3',false)]};
 const browser=await puppeteer.launch({executablePath:CHROME,headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
 async function setup({readonly=false,failRead=false,unscoped=false,saveDelay=0}={}){
- const page=await browser.newPage();await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);page.on('pageerror',e=>console.error('PAGE ERROR',e.message));page.on('console',m=>{if(m.type()==='error'){console.error('CONSOLE',m.text());for(const a of m.args())a.evaluate(x=>x?.stack).then(s=>{if(s)console.error(s)}).catch(()=>{});}});let scope=unscoped?null:structuredClone(initial),version=1,saves=[];
+ const page=await browser.newPage();
+ await page.evaluateOnNewDocument(instant=>{const NativeDate=Date;globalThis.Date=class extends NativeDate{constructor(...args){super(...(args.length?args:[instant]));}static now(){return instant;}};},NOW);
+ await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);page.on('pageerror',e=>console.error('PAGE ERROR',e.message));page.on('console',m=>{if(m.type()==='error'){console.error('CONSOLE',m.text());for(const a of m.args())a.evaluate(x=>x?.stack).then(s=>{if(s)console.error(s)}).catch(()=>{});}});let scope=unscoped?null:structuredClone(initial),version=1,saves=[];
  const activity={id:CODE,code:'PX-TD-002',validation_code:CODE,name:'Đề cương vệ sinh cá nhân',vtype:'PV',dept:'qa',owner:'QA',state:'active',st:'prog',target:'2026-12-31',version,
  _raw:{ma:'PX-TD-002',version,completion_scope:scope,tt_de_cuong:'completed',ngay_de_cuong:'2026-11-01',tt_tham_dinh:'in_progress',tt_bao_cao:'in_progress',tt_vmp:'in_progress'}};
- const {chanNgoai}=await caiGiaLap(page,{supabaseUrl:SB,kichBan:'day',doTre:saveDelay?{rpc_save_completion_scope:saveDelay}:undefined,suaKho(store){
+ const {chanNgoai}=await caiGiaLap(page,{supabaseUrl:SB,kichBan:'day',nowMs:NOW,doTre:saveDelay?{rpc_save_completion_scope:saveDelay}:undefined,suaKho(store){
   store.vmp_performers=[{id:'00000000-0000-4000-8000-000000000001',performer_name:'QA',email:'qa@example.test',department:'qa',is_active:true}];
   store.rpc_errors={...store.rpc_errors,rpc_get_vmp_dashboard_v2:{status:404,code:'PGRST202',message:'Could not find the function public.rpc_get_vmp_dashboard_v2 in the schema cache'}};
   store.rpc_get_vmp_dashboard={...store.rpc_get_vmp_dashboard,activities:[activity],year:2026};
@@ -26,7 +33,7 @@ async function setup({readonly=false,failRead=false,unscoped=false,saveDelay=0}=
   };
   store.rpc_save_completion_scope=body=>{saves.push(body);scope=body.p_scope;version++;activity._raw={...activity._raw,completion_scope:scope,version};return {ok:true,scope,version};};
  }});
- await nhetPhien(page,{supabaseUrl:SB});await page.setViewport({width:1000,height:1000});
+ await nhetPhien(page,{supabaseUrl:SB,nowMs:NOW});await page.setViewport({width:1000,height:1000});
  await page.goto(`${ROOT}#v=progress`,{waitUntil:'domcontentloaded'});
  await page.waitForSelector(`[data-progress-item="${CODE}"] .pr-nut-chinh`,{timeout:15000});
  await page.click(`[data-progress-item="${CODE}"] .pr-nut-chinh`);
@@ -50,7 +57,7 @@ try{
  await page.waitForFunction(code=>document.querySelector(`[data-progress-rights-state="ready"] [data-progress-item="${code}"]`)?.textContent.includes('2/2'),{},CODE);
  await page.$eval(`[data-progress-item="${CODE}"] .pr-nut-chinh`,el=>el.click());
  await page.waitForFunction(()=>document.querySelector('[data-completion-scope]')?.textContent.includes('Đã lưu: hoàn thành 2/2'));
- assert.equal(chanNgoai.length,0);await page.$eval('[data-completion-scope]',el=>el.scrollIntoView({block:'start'}));await page.evaluate(()=>document.getAnimations().forEach(a=>{try{a.finish()}catch{}}));await page.screenshot({path:'/home/admin1/VMP/.cpc1/completion-scope-20261209/scope-desktop.png'});await page.close();
+ assert.equal(chanNgoai.length,0);await page.$eval('[data-completion-scope]',el=>el.scrollIntoView({block:'start'}));await page.evaluate(()=>document.getAnimations().forEach(a=>{try{a.finish()}catch{}}));await page.screenshot({path:join(EVIDENCE,'scope-desktop.png')});await page.close();
  ({page,saves}=await setup({saveDelay:1200}));
  await page.waitForSelector('[data-scope-row]');
  await input(page,'[data-scope-row="B3"] [data-scope-stage="validation"]','2026-11-03');
@@ -80,9 +87,9 @@ try{
  ({page}=await setup({readonly:true}));
  await page.waitForSelector('[data-scope-row]');await page.setViewport({width:390,height:844});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true,'mobile must fit');
- await page.$eval('[data-completion-scope]',el=>el.scrollIntoView({block:'start'}));await page.evaluate(()=>document.getAnimations().forEach(a=>{try{a.finish()}catch{}}));await page.screenshot({path:'/home/admin1/VMP/.cpc1/completion-scope-20261209/scope-mobile.png'});assert.equal(await page.$('[data-save-completion-scope]'),null);
+ await page.$eval('[data-completion-scope]',el=>el.scrollIntoView({block:'start'}));await page.evaluate(()=>document.getAnimations().forEach(a=>{try{a.finish()}catch{}}));await page.screenshot({path:join(EVIDENCE,'scope-mobile.png')});assert.equal(await page.$('[data-save-completion-scope]'),null);
  assert.equal(await page.$eval('[data-scope-stage="validation"]',el=>el.disabled),true);await page.close();
  ({page}=await setup({failRead:true}));
  await page.waitForSelector('[data-completion-scope] [role="alert"]');assert.equal(await page.$('#pem-ngay_vmp'),null,'failed scope read keeps direct completion closed');await page.close();
- console.log('PASS scoped 1/2 -> save -> readback2/2; exact code/version; focus draft; readonly; failed-read lock; isolated network');
+ console.log('PASS scoped 1/2 -> save -> readback2/2; new roster; exact code/version; focus draft; delayed-save focus; readonly; mobile390; failed-read lock; isolated network');
 }finally{await browser.close();}
