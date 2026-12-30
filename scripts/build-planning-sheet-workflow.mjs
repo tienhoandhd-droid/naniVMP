@@ -96,6 +96,20 @@ export function verifyGoogleReadback(requests,google,identityChecks){
  return true;
 }
 
+/** Chỉ ghi Google khi nội dung đổi: mỗi lần ghi thừa là một lần có thể treo và khóa đồng bộ. */
+export function planningSheetChanged(requests,google){
+ if(requests.some(q=>q.addSheet||q.insertDimension||q.appendDimension||q.addProtectedRange))return true;
+ const actual=new Map();
+ for(const sheet of google.sheets??[])for(const block of sheet.data??[])for(const [ri,row] of (block.rowData??[]).entries())for(const [ci,cell] of (row.values??[]).entries())
+  actual.set([sheet.properties.sheetId,(block.startRow??0)+ri,(block.startColumn??0)+ci].join(':'),cell.userEnteredValue);
+ return requests.some(({updateCells:u})=>u?.rows.some((row,ri)=>row.values.some((cell,ci)=>{
+  const r=(u.start.rowIndex??0)+ri,c=(u.start.columnIndex??0)+ci;
+  if(r===2&&c===0)return false; // dòng giờ "Cập nhật" luôn khác
+  const got=actual.get([u.start.sheetId,r,c].join(':')),want=cell.userEnteredValue.stringValue;
+  return got==null?want!=='':got.stringValue!==want;
+ })));
+}
+
 const names={start:'Lấy lượt đồng bộ',metadata:'Đọc cấu trúc bảng tính',prepare:'Chuẩn bị vùng đọc',read:'Đọc bảng tuần',reconcile:'Đối chiếu kế hoạch',ingest:'Lưu lịch phản hồi',gate:'Kiểm tra nhận lịch',dispatch:'Giữ lượt ghi bảng tuần',dispatchGate:'Kiểm tra lượt ghi bảng tuần',write:'Cập nhật bảng tuần',readbackMeta:'Đọc cấu trúc sau cập nhật',prepareReadback:'Chuẩn bị kiểm tra lại',readback:'Đọc lại bảng tuần',verify:'Xác minh bảng đã cập nhật',finish:'Hoàn tất đồng bộ',finishNoop:'Hoàn tất lượt không có dữ liệu'};
 const expression=s=>'={{ '+s+' }}';
 const metadataFields='spreadsheetId,sheets(properties(sheetId,title,gridProperties),protectedRanges(protectedRangeId,description))';
@@ -132,13 +146,14 @@ export async function buildPlanningSheetWorkflow(){
   readData:gridReadNode(names.read,names.prepare),
   reconcile:codeNode(names.reconcile,runtime+'\n'+helpers+'\nconst start='+ref(names.start)+'.payload; const google=mergeGoogleGrid('+ref(names.metadata)+',$input.first().json,'+ref(names.prepare)+'); const plan=PlanningSheet.reconcilePlanningSheet(start,google); if(plan.warnings.length)throw Error("SHEET_INPUT_REJECTED"); return [{json:plan}];'),
   ingest:sqlNode(names.ingest,'select public.vmp_planning_sheet_ingest($1::uuid,$2,$3::jsonb) as result;',expression('[ '+ref(names.start)+'.payload.run_id, '+ref(names.start)+'.payload.spreadsheet_id, JSON.stringify('+ref(names.reconcile)+'.inbound) ]')),
-  acceptIngest:codeNode(names.gate,`const result=$input.first().json.result;
+  acceptIngest:codeNode(names.gate,planningSheetChanged.toString()+`
+const result=$input.first().json.result;
 if(result?.ok!==true)throw Error('INGEST_REJECTED');
 const remaining=Date.parse(${ref(names.start)}.payload.expires_at)-Date.now();
 const needed=${ref(names.reconcile)}.requests.length?${googleTimeoutMs}:0;
 if(!Number.isFinite(remaining)||remaining<=needed)throw Error('SYNC_LEASE_TOO_SHORT');
-return [{json:{accepted:true}}];`),
-  hasWrites:{name:'Có cập nhật bảng tuần',type:'n8n-nodes-base.if',typeVersion:2.3,parameters:{conditions:{options:{caseSensitive:true,leftValue:'',typeValidation:'strict'},conditions:[{leftValue:expression(ref(names.reconcile)+'.requests.length > 0'),rightValue:true,operator:{type:'boolean',operation:'equals'}}],combinator:'and'}}},
+return [{json:{accepted:true,changed:planningSheetChanged(${ref(names.reconcile)}.requests,${ref(names.read)})}}];`),
+  hasWrites:{name:'Có cập nhật bảng tuần',type:'n8n-nodes-base.if',typeVersion:2.3,parameters:{conditions:{options:{caseSensitive:true,leftValue:'',typeValidation:'strict'},conditions:[{leftValue:expression('$json.changed'),rightValue:true,operator:{type:'boolean',operation:'equals'}}],combinator:'and'}}},
   dispatch:sqlNode(names.dispatch,'select public.vmp_planning_sheet_dispatch($1::uuid,$2,$3::jsonb) as result;',expression('[ '+ref(names.start)+'.payload.run_id, '+ref(names.start)+'.payload.spreadsheet_id, JSON.stringify('+ref(names.reconcile)+'.requests) ]')),
   confirmDispatch:codeNode(names.dispatchGate,`if($input.first().json.result?.ok!==true)throw Error('DISPATCH_REJECTED');
 const start=${ref(names.start)}.payload;

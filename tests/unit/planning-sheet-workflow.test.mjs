@@ -239,11 +239,13 @@ test('workflow is scheduled and outbound is gated on ingest acceptance and lease
  const good={result:{ok:true}};
  const references=ms=>({
   'Lấy lượt đồng bộ':{payload:{expires_at:new Date(Date.now()+ms).toISOString()}},
-  'Đối chiếu kế hoạch':{requests:[request()]}
+  'Đối chiếu kế hoạch':{requests:[request()]},
+  'Đọc bảng tuần':{sheets:[]}
  });
  await assert.rejects(()=>runCode('Kiểm tra nhận lịch',{result:{ok:false}},references(120_000)),/INGEST_REJECTED/);
  await assert.rejects(()=>runCode('Kiểm tra nhận lịch',good,references(1_000)),/SYNC_LEASE_TOO_SHORT/);
- assert.deepEqual(await runCode('Kiểm tra nhận lịch',good,references(120_000)),[{json:{accepted:true}}]);
+ assert.deepEqual(await runCode('Kiểm tra nhận lịch',good,references(120_000)),[{json:{accepted:true,changed:true}}]);
+ assert.match(JSON.stringify(w.nodes.find(n=>n.name==='Có cập nhật bảng tuần').parameters),/\$json\.changed/);
 });
 test('both completion paths require a positive finish response and writes require readback',async()=>{
  const next=workflowGraph((await draft).code);
@@ -310,4 +312,26 @@ test('readback rejects a mid-flight row reorder even if each requested value was
  assert.throws(()=>api.verifyGoogleReadback([written],g,checks),/READBACK_IDENTITY_MISMATCH/);
  g.sheets[0].data[0].rowData=[row('B',idA,'09:00'),row('A',idB,'11:00')];
  assert.throws(()=>api.verifyGoogleReadback([],g,checks),/READBACK_IDENTITY_MISMATCH/);
+});
+
+test('an unchanged week is not rewritten just to refresh its timestamp',async()=>{
+ const start=fixture(),{data,upstream}=await prepare(start,meta());
+ data.sheets[0].data[0].rowData=rowData(6,boundRow(start.entries[0]));
+ const [{json:plan}]=await runCode('Đối chiếu kế hoạch',data,upstream);
+ // Dựng lại bảng đúng như Google có sau khi áp toàn bộ ô được yêu cầu.
+ const rows=structuredClone(data.sheets[0].data[0].rowData);
+ for(const {updateCells:u} of plan.requests)if(u)u.rows.forEach((row,r)=>row.values.forEach((c,i)=>{
+  const target=rows[u.start.rowIndex+r]??={};(target.values??=[])[u.start.columnIndex+i]=structuredClone(c);
+ }));
+ const requests=plan.requests.filter(q=>!q.addProtectedRange);
+ const grid=()=>({sheets:[{properties:data.sheets[0].properties,data:[{rowData:structuredClone(rows)}]}]});
+ const same=grid();same.sheets[0].data[0].rowData[2].values[0]=cell('Cập nhật: hôm qua');
+ assert.equal(api.planningSheetChanged(requests,same),false,'only the timestamp differs');
+ same.sheets[0].data[0].rowData[6].values[8]=cell('XSX trả lời');
+ assert.equal(api.planningSheetChanged(requests,same),false,'I-K belong to the Sheet');
+ const edited=grid();edited.sheets[0].data[0].rowData[6].values[5]=cell('Bị sửa');
+ assert.equal(api.planningSheetChanged(requests,edited),true,'a web-owned cell differs');
+ for(const kind of ['addSheet','insertDimension','appendDimension','addProtectedRange'])
+  assert.equal(api.planningSheetChanged([...requests,{[kind]:{}}],same),true,kind);
+ assert.equal(api.planningSheetChanged([],same),false);
 });
