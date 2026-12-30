@@ -1,8 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {fetchPlanningSheetStatus} from './planningApi.ts';
 import type {PlanningSheetStatus as Status} from './planningApi.ts';
+import {planningSheetNotice} from './planningSheetNotice.ts';
 
-const timeLabel=(value:string)=>new Date(value).toLocaleString('vi-VN',{timeZone:'Asia/Bangkok',hour12:false,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'});
 /** Lightweight status polling; full planning is refreshed only after a new successful sync. */
 export default function PlanningSheetStatus({paused,onUpdated}:{paused:boolean;onUpdated:()=>void}){
   const [status,setStatus]=useState<Status|null>(null),[failed,setFailed]=useState(false),[deferred,setDeferred]=useState(false);
@@ -34,15 +34,6 @@ export default function PlanningSheetStatus({paused,onUpdated}:{paused:boolean;o
       pending.current=false;setDeferred(false);latest.current.onUpdated();
     }
   },[paused]);
-  let message='Đang kiểm tra đồng bộ Google Sheets…';
-  if(failed)message='Chưa kiểm tra được đồng bộ.';
-  else if(status){
-    if(!status.enabled)message='Đồng bộ Google Sheets chưa bật.';
-    else if(status.needs_review)message='Đồng bộ cần được kiểm tra trước khi tiếp tục.';
-    else if(status.last_error)message='Đồng bộ chưa hoàn tất; hệ thống sẽ thử lại.';
-    else if(status.pending)message='Đang chờ cập nhật Google Sheets.';
-    else if(status.last_success_at)message=`Đã đồng bộ lúc ${timeLabel(status.last_success_at)} (UTC+7).`;
-    else message='Chưa có lượt đồng bộ Google Sheets thành công.';
-  }
-  return <p className="kp-muted" data-planning-sheet-status role="status">{message}{status?.last_success_at&&(failed||status.last_error||status.pending)&&<> Lần thành công gần nhất: {timeLabel(status.last_success_at)} (UTC+7).</>}{deferred&&paused&&<> Có phản hồi mới; bảng sẽ cập nhật sau khi đóng phiếu.</>}</p>;
+  const {message,stopped}=planningSheetNotice(status,failed,Date.now());
+  return <p className={stopped?'kp-warning':'kp-muted'} data-planning-sheet-status role={stopped?'alert':'status'}>{message}{deferred&&paused&&<> Có phản hồi mới; bảng sẽ cập nhật sau khi đóng phiếu.</>}</p>;
 }

@@ -1,5 +1,5 @@
 import { fetchVmpDataFromSupabase } from '../../lib/supabaseData.ts';
-import { getPlanningPeriod, previousPlanningWeek, enrichPlanningMetadata } from './planningModel.ts';
+import { getPlanningPeriod, previousPlanningWeek, enrichPlanningYears } from './planningModel.ts';
 import { supabase } from '../../lib/supabaseClient.ts';
 import type { PlanningEntry, PlanningKind, PlanningSnapshot, PlanningStage } from './planningModel.ts';
 export interface SaveWorkPlanInput {
@@ -46,16 +46,12 @@ export async function fetchWorkPlanning(kind: PlanningKind, anchor: string): Pro
     fetchPlanningPeriod(kind, anchor),
     previous ? fetchPlanningPeriod('week', previous.end) : Promise.resolve(null),
   ]);
-  const years = [...new Set(snapshot.activities.map(a => a.year).filter((year): year is number => Number.isInteger(year)))];
-  let activities = snapshot.activities;
-  // Keep supplemental year reads sequential; never extend the planning scope with their rows.
-  for (const year of years) {
-    const dashboard = await fetchVmpDataFromSupabase(year);
-    activities = enrichPlanningMetadata(activities, dashboard);
-  }
+  const { activities, failedYears } = await enrichPlanningYears(snapshot.activities, fetchVmpDataFromSupabase,
+    (year, error) => console.error(`Không tải được thông tin lọc kế hoạch năm ${year}:`, error instanceof Error ? error.message : error));
   return {
     ...snapshot,
     activities,
+    metadataFailedYears: failedYears,
     previousEntries: previousSnapshot?.entries ?? [],
   };
 }

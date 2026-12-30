@@ -33,6 +33,8 @@ export interface PlanningSnapshot {
   previousEntries?: PlanningEntry[];
   people: { id: string; name: string }[];
   can_edit: boolean;
+  /** Năm chưa tải được nhóm/bộ phận/khu vực; kế hoạch vẫn đúng. */
+  metadataFailedYears?: number[];
 }
 export interface PlannedActivity {
   activity: Activity;
@@ -42,7 +44,10 @@ export interface PlannedActivity {
 export interface PlanningBoard {
   planned: PlannedActivity[];
   cancelled: PlannedActivity[];
+  /** Việc tồn chưa có lịch trong kỳ đang chọn. */
   backlog: Activity[];
+  /** Việc tồn đã được xếp vào kỳ đang chọn. */
+  backlogScheduled: Activity[];
   upcoming: Activity[];
   other: Activity[];
   monthEntries: PlannedActivity[];
@@ -139,7 +144,9 @@ export function buildPlanningBoard(
   const unfinishedEarlier = new Set(active
     .filter(({ entry, stageDone }) => entry.scheduled_on < period.start && !stageDone)
     .map(({ activity }) => activity.id));
+  const scheduledNow = new Set(planned.map(({ activity }) => activity.id));
   const backlog: Activity[] = [];
+  const backlogScheduled: Activity[] = [];
   const upcoming: Activity[] = [];
   const other: Activity[] = [];
   for (const activity of byId.values()) {
@@ -150,14 +157,14 @@ export function buildPlanningBoard(
       || (Number.isFinite(year) && year < Number(period.start.slice(0, 4)))
       || (!deadline && (!Number.isFinite(year) || year <= Number(period.end.slice(0, 4))))
       || (deadline !== null && deadline < period.start)) {
-      backlog.push(activity);
+      (scheduledNow.has(activity.id) ? backlogScheduled : backlog).push(activity);
     } else if (deadline !== null && deadline <= period.end) {
       upcoming.push(activity);
     } else {
       other.push(activity);
     }
   }
-  return { planned, cancelled, backlog: backlog.sort(activityOrder), upcoming: upcoming.sort(activityOrder), other: other.sort(activityOrder), monthEntries };
+  return { planned, cancelled, backlog: backlog.sort(activityOrder), backlogScheduled: backlogScheduled.sort(activityOrder), upcoming: upcoming.sort(activityOrder), other: other.sort(activityOrder), monthEntries };
 }
 
 export function planningGroup(activity: Activity): string {
@@ -181,6 +188,26 @@ export function enrichPlanningMetadata(activities: Activity[], dashboard: Pick<V
     return {...a, group: meta?.group ?? a.group, depts: meta?.depts ?? a.depts,
       dept: meta?.dept ?? object?.dept ?? a.dept, area: object?.area ?? meta?.area ?? a.area};
   });
+}
+/** Một năm lỗi chỉ mất thông tin lọc của năm đó, không làm hỏng cả trang kế hoạch. */
+export async function enrichPlanningYears(
+  activities: Activity[],
+  fetchYear: (year: number) => Promise<Pick<VmpDataset, 'activities' | 'objects'>>,
+  onError: (year: number, error: unknown) => void,
+): Promise<{ activities: Activity[]; failedYears: number[] }> {
+  const years = [...new Set(activities.map(a => a.year).filter((year): year is number => Number.isInteger(year)))];
+  const failedYears: number[] = [];
+  let enriched = activities;
+  // Keep supplemental year reads sequential; never extend the planning scope with their rows.
+  for (const year of years) {
+    try {
+      enriched = enrichPlanningMetadata(enriched, await fetchYear(year));
+    } catch (error) {
+      failedYears.push(year);
+      onError(year, error);
+    }
+  }
+  return { activities: enriched, failedYears };
 }
 export interface PlanningFilters { group: string; person: string; search: string; department?: string; area?: string }
 export function matchesPlanningFilters(activity: Activity, filters: PlanningFilters, entry?: PlanningEntry): boolean {

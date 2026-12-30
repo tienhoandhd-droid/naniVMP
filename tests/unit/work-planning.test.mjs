@@ -75,7 +75,8 @@ test("joins plans by canonical activity id, keeps completed plans, and does not 
   const result = board([old, old, done], [entry("old"), entry("old"), entry("done"), entry("not-visible")]);
   assert.deepEqual(result.planned.map((row) => row.activity.id), ["done", "old"]);
   assert.deepEqual(result.planned.map((row) => row.stageDone), [true, false]);
-  assert.deepEqual(result.backlog.map((a) => a.id), ["old"]);
+  assert.deepEqual(result.backlog, []);
+  assert.deepEqual(result.backlogScheduled.map((a) => a.id), ["old"]);
   assert.deepEqual(result.upcoming, []);
 });
 
@@ -242,4 +243,25 @@ test('a different destination week never borrows an existing plan version', () =
   assert.equal(call('planningEntryForPeriod',entry('a',{period_start:'2027-02-01'}),getPeriod('2027-02-01')),undefined);
   const cancelled={...old,cancelled_at:'2026-12-01T00:00:00Z',version:8};
   assert.equal(call('planningEntryForPeriod',cancelled,getPeriod('2026-12-03')).version,8);
+});
+
+test('overdue work already scheduled in the chosen period leaves the unscheduled backlog', () => {
+  const late = ['a', 'b', 'c'].map(id => activity(id, { dlVmp: '2026-10-01' }));
+  const result = board(late, [entry('a'), entry('b', { cancelled_at: '2026-12-02T00:00:00Z' })]);
+  assert.deepEqual(result.backlog.map(a => a.id), ['b', 'c'], 'cancelled plans need scheduling again');
+  assert.deepEqual(result.backlogScheduled.map(a => a.id), ['a']);
+  const nextWeek = board(late, [entry('a')], { kind: 'week', start: '2026-12-07', end: '2026-12-13' });
+  assert.deepEqual(nextWeek.backlog.map(a => a.id), ['a', 'b', 'c'], 'a month plan is not a week plan');
+});
+
+test('a failed metadata year keeps the plan readable and is reported', async () => {
+  const rows = [activity('x', { year: 2025 }), activity('y')];
+  const logged = [];
+  const result = await call('enrichPlanningYears', rows, async year => {
+    if (year === 2025) throw new Error('offline');
+    return { activities: [{ id: 'y', obj: 'SAME-OBJECT', group: 'Nhóm Y' }], objects: [] };
+  }, (year, error) => logged.push([year, error.message]));
+  assert.deepEqual(result.activities.map(a => [a.id, a.group]), [['x', undefined], ['y', 'Nhóm Y']]);
+  assert.deepEqual(result.failedYears, [2025]);
+  assert.deepEqual(logged, [[2025, 'offline']]);
 });
